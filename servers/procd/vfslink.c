@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include <arch/regs.h>
+#include <fastix/abi.h>
 #include <fastix/config.h>
 #include <fastix/cspace.h>
 #include <fastix/dev_proto.h>
@@ -13,10 +14,15 @@
 #include <fastix/vspace.h>
 #include <libos/kprint.h>
 #include <libos/list.h>
+#include <libos/mem.h>
+#include <libos/rtree.h>
 #include <libos/slab.h>
 
 #include "cspace.h"
+#include "devboot.h"
+#include "exec.h"
 #include "heap.h"
+#include "images.h"
 #include "pipe.h"
 #include "proc.h"
 #include "proc_internal.h"
@@ -61,6 +67,8 @@ static struct slab_cache client_cache, work_cache;
 static struct list_node pending;
 static struct vfs_work *inflight;
 static uint64_t next_token = 1;
+static struct anon_shm *exec_shm;
+static char exec_path_buf[FASTIX_PATH_MAX];
 
 static uint64_t view_addr(uint32_t slot)
 {
@@ -267,6 +275,53 @@ int vfslink_exec(struct proc *p)
     return 0;
 }
 
+int vfslink_exec_load(struct thread *caller, const char *path)
+{
+    struct vfs_work *w = work_new(FASTIX_VFSW_EXEC_LOAD, caller->proc, caller);
+    if (w == NULL) {
+        return -FASTIX_ENOMEM;
+    }
+    size_t n = 0;
+    while (n + 1 < sizeof(exec_path_buf) && path[n] != '\0') {
+        exec_path_buf[n] = path[n];
+        n++;
+    }
+    exec_path_buf[n] = '\0';
+    enqueue(w);
+    return 0;
+}
+
+void vfslink_exec_release(void)
+{
+    if (exec_shm != NULL) {
+        vms_remove_special(vfsd->vs, FASTIX_VFSD_EXEC_BASE, FASTIX_VFSD_EXEC_MAX);
+        vms_shm_put(exec_shm);
+        exec_shm = NULL;
+    }
+}
+
+static int exec_buf_map(void)
+{
+    vfslink_exec_release();
+    int err = vms_shm_new(&exec_shm);
+    if (err != 0) {
+        return err;
+    }
+    err = vms_add_special_shm(vfsd->vs, FASTIX_VFSD_EXEC_BASE, FASTIX_VFSD_EXEC_MAX,
+                              FASTIX_PROT_READ | FASTIX_PROT_WRITE, exec_shm);
+    if (err == 0) {
+        size_t n = 0;
+        while (exec_path_buf[n] != '\0') {
+            n++;
+        }
+        err = vms_write(vfsd->vs, FASTIX_VFSD_EXEC_BASE, exec_path_buf, n + 1);
+    }
+    if (err != 0) {
+        vfslink_exec_release();
+    }
+    return err;
+}
+
 int vfslink_set_window(struct proc *p)
 {
     struct vfs_client *c = clients[p->vfs_slot];
@@ -377,7 +432,7 @@ static void complete_install(const struct vfs_work *w, int64_t result, int32_t f
     answer_waiter(w, fd0);
 }
 
-static void complete(struct vfs_work *w, int64_t result, int32_t fd0, int32_t fd1)
+static void complete(struct vfs_work *w, int64_t result, const uint64_t extra[4])
 {
     struct proc *p = (w->kind == FASTIX_VFSW_NEW || w->kind == FASTIX_VFSW_EXEC)
                          ? live_proc(w->pid, w->gen)
@@ -399,11 +454,19 @@ static void complete(struct vfs_work *w, int64_t result, int32_t fd0, int32_t fd
         }
         break;
     case FASTIX_VFSW_INSTALL:
-        complete_install(w, result, fd0, fd1);
+        complete_install(w, result, (int32_t)extra[0], (int32_t)extra[1]);
         break;
     case FASTIX_VFSW_EXIT:
         client_free(w->slot);
         break;
+    case FASTIX_VFSW_EXEC_LOAD: {
+        uint32_t wpid = w->waiter_pid, wtid = w->waiter_tid;
+        slab_free(&work_cache, w);
+        exec_load_complete(wpid, wtid, result, extra[0], (uint32_t)extra[1], (uint32_t)extra[2],
+                           (uint32_t)extra[3], vfsd->vs);
+        vfslink_exec_release();
+        return;
+    }
     default:
         break;
     }
@@ -417,23 +480,29 @@ static void srv_work(unsigned *nret)
     /* Read every input first: the seL4 calls below reuse the message registers. */
     uint64_t done = seL4_GetMR(0);
     int64_t result = (int64_t)seL4_GetMR(1);
-    int32_t fd0 = (int32_t)seL4_GetMR(2), fd1 = (int32_t)seL4_GetMR(3);
+    uint64_t extra[4] = { seL4_GetMR(2), seL4_GetMR(3), seL4_GetMR(4), seL4_GetMR(5) };
 
     if (done != 0 && inflight != NULL && inflight->token == done) {
         struct vfs_work *w = inflight;
         inflight = NULL;
-        complete(w, result, fd0, fd1);
+        complete(w, result, extra);
     }
     struct vfs_work *w = NULL;
     struct list_node *n;
     while (inflight == NULL && (n = list_pop(&pending)) != NULL) {
         w = LIST_ENTRY(n, struct vfs_work, link);
-        int err = w->kind == FASTIX_VFSW_NEW ? client_map(w->slot) : 0;
+        int err = 0;
+        if (w->kind == FASTIX_VFSW_NEW) {
+            err = client_map(w->slot);
+        } else if (w->kind == FASTIX_VFSW_EXEC_LOAD) {
+            err = exec_buf_map();
+        }
         if (err == 0) {
             inflight = w;
             break;
         }
-        complete(w, err, -1, -1);
+        uint64_t zero[4] = { 0 };
+        complete(w, err, zero);
         w = NULL;
     }
     if (inflight == NULL) {
@@ -454,6 +523,127 @@ static void srv_work(unsigned *nret)
     *nret = 8;
 }
 
+static void srv_proc_next(unsigned *nret)
+{
+    uint32_t after = (uint32_t)seL4_GetMR(0);
+    uint32_t best = 0;
+    for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
+        struct proc *p = proc_table_at(i);
+        if (p != NULL && p->pid > after && (best == 0 || p->pid < best)) {
+            best = p->pid;
+        }
+    }
+    seL4_SetMR(0, 0);
+    seL4_SetMR(1, best);
+    *nret = 2;
+}
+
+static void srv_proc_info(unsigned *nret)
+{
+    struct proc *p = proc_get((uint32_t)seL4_GetMR(0));
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    uint8_t state = 'S';
+    if (p->zombie) {
+        state = 'Z';
+    } else if (p->stopped) {
+        state = 'T';
+    } else if (p->main_thread != NULL && p->main_thread->park_kind == PARK_NONE) {
+        state = 'R';
+    }
+    uint64_t vmas = p->vs != NULL ? p->vs->vmas.count : 0;
+    uint64_t pages = p->vs != NULL ? p->vs->pages.count : 0;
+    seL4_SetMR(0, 0);
+    seL4_SetMR(1, (uint64_t)p->ppid | ((uint64_t)p->pgid << 32));
+    seL4_SetMR(2, (uint64_t)p->sid | ((uint64_t)state << 32) | ((uint64_t)p->live_threads << 40));
+    seL4_SetMR(3, (uint64_t)p->uid | ((uint64_t)p->euid << 32));
+    seL4_SetMR(4, (uint64_t)p->gid | ((uint64_t)p->egid << 32));
+    seL4_SetMR(5, (vmas & 0xFFFFFFFFULL) | (pages << 32));
+    *nret = 6;
+}
+
+static void srv_proc_text(unsigned *nret)
+{
+    uint32_t pid = (uint32_t)seL4_GetMR(0);
+    uint32_t kind = (uint32_t)seL4_GetMR(1);
+    uint64_t off = seL4_GetMR(2);
+    struct proc *p = proc_get(pid);
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    const char *src = NULL;
+    size_t total = 0;
+    if (kind == FASTIX_PTEXT_COMM) {
+        src = p->comm;
+        while (total < sizeof(p->comm) && src[total] != '\0') {
+            total++;
+        }
+    } else if (kind == FASTIX_PTEXT_EXE) {
+        src = p->exe;
+        while (total < sizeof(p->exe) && src[total] != '\0') {
+            total++;
+        }
+    } else if (kind == FASTIX_PTEXT_CMDLINE) {
+        src = p->cmdline;
+        total = p->cmdline_len;
+    } else {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_EINVAL);
+        *nret = 1;
+        return;
+    }
+    if (off >= total) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    size_t n = total - (size_t)off;
+    if (n > FASTIX_IPC_INLINE_DATA_MAX) {
+        n = FASTIX_IPC_INLINE_DATA_MAX;
+    }
+    uint64_t words[6] = { 0 };
+    memcpy(words, src + off, n);
+    size_t nw = (n + 7u) / 8u;
+    seL4_SetMR(0, n);
+    for (size_t i = 0; i < nw; i++) {
+        seL4_SetMR((int)(1u + i), words[i]);
+    }
+    *nret = (unsigned)(1u + nw);
+}
+
+static void srv_proc_map(unsigned *nret)
+{
+    uint32_t pid = (uint32_t)seL4_GetMR(0);
+    uint64_t cursor = seL4_GetMR(1);
+    struct proc *p = proc_get(pid);
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    if (p->vs == NULL) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    struct rnode *rn = rtree_next(&p->vs->vmas, cursor);
+    if (rn == NULL) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    const struct vma *v = LIST_ENTRY(rn, struct vma, node);
+    seL4_SetMR(0, 1);
+    seL4_SetMR(1, v->node.start);
+    seL4_SetMR(2, v->node.end);
+    seL4_SetMR(3, (uint64_t)v->prot | ((uint64_t)v->flags << 32));
+    *nret = 4;
+}
+
 void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
 {
     int64_t rc = 0;
@@ -467,6 +657,37 @@ void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
     case FASTIX_SRV_OBJ_SETFL:
         pipe_obj_setfl((uint32_t)seL4_GetMR(0), (uint32_t)seL4_GetMR(1));
         break;
+    case FASTIX_SRV_INITRAMFS_INFO:
+        seL4_SetMR(0, 0);
+        seL4_SetMR(1, FASTIX_VFSD_INITRAMFS_BASE);
+        seL4_SetMR(2, images_initramfs_size());
+        *nret = 3;
+        return;
+    case FASTIX_SRV_GET_DRV_EP:
+        rc = devboot_install_drv_ep(vfsd, (uint32_t)seL4_GetMR(0));
+        break;
+    case FASTIX_SRV_SYS_INFO: {
+        struct kobj_stats ks = kobj_stats();
+        seL4_SetMR(0, 0);
+        seL4_SetMR(1, ks.free_bytes);
+        seL4_SetMR(2, frame_live());
+        seL4_SetMR(3, proc_count());
+        seL4_SetMR(4, proc_total_ram());
+        *nret = 5;
+        return;
+    }
+    case FASTIX_SRV_PROC_NEXT:
+        srv_proc_next(nret);
+        return;
+    case FASTIX_SRV_PROC_INFO:
+        srv_proc_info(nret);
+        return;
+    case FASTIX_SRV_PROC_TEXT:
+        srv_proc_text(nret);
+        return;
+    case FASTIX_SRV_PROC_MAP:
+        srv_proc_map(nret);
+        return;
     default:
         rc = -FASTIX_ENOSYS;
         break;
@@ -534,7 +755,17 @@ int vfslink_start(void)
         return err;
     }
     p->is_server = true;
-    if ((err = loader_load(p->vs, &la, &entry, &sp)) == 0 && (err = vfsd_caps(p)) == 0) {
+    proc_set_exec_meta(p, "/sbin/vfsd", argv);
+    err = loader_load(p->vs, &la, &entry, &sp);
+    if (err == 0) {
+        err = vfsd_caps(p);
+    }
+    size_t ir_pages = images_initramfs_pages();
+    for (size_t i = 0; err == 0 && i < ir_pages; i++) {
+        err = vms_add_special(p->vs, FASTIX_VFSD_INITRAMFS_BASE + (uint64_t)i * FASTIX_PAGE_SIZE,
+                              images_initramfs_frame(i), FASTIX_PROT_READ);
+    }
+    if (err == 0) {
         vfsd = p;
         arch_regs_init_entry(&p->start_regs, entry, sp, 0);
         err = proc_thread_start(p->main_thread, &p->start_regs);

@@ -14,7 +14,9 @@
 #include "vmspace.h"
 
 struct load_args {
-    const void *elf;          /* ELF image in procd memory */
+    const void *elf;          /* ELF image in procd memory, or NULL when using src_vs */
+    struct vmspace *src_vs;   /* vmspace holding ELF bytes at src_base when elf == NULL */
+    uint64_t src_base;
     size_t elf_size;
     const char *const *argv;  /* NULL-terminated */
     const char *const *envp;  /* NULL-terminated */
@@ -23,6 +25,7 @@ struct load_args {
     uint32_t euid;
     uint32_t gid;
     uint32_t egid;
+    uint32_t secure;          /* AT_SECURE (1 when setuid/setgid changed credentials) */
     uint64_t vdso_ehdr;       /* AT_SYSINFO_EHDR (0 if none) */
 };
 

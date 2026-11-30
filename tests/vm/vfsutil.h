@@ -34,6 +34,7 @@ int64_t v_access(const char *path, uint64_t mode);
 int64_t v_chmod(const char *path, uint64_t mode);
 int64_t v_getdents(int64_t fd, void *buf, uint64_t len);
 int64_t v_mount_tmpfs(const char *target);
+int64_t v_mount(const char *target, const char *fstype);
 int64_t v_umount(const char *target);
 int64_t v_fcntl(int64_t fd, uint64_t cmd, uint64_t arg);
 int64_t v_dup(int64_t fd);
@@ -44,7 +45,7 @@ int64_t v_put_file(const char *path, const char *s, uint64_t mode);
 
 /* vfsd's live objects (the call also makes vfsd finish every pending exit). */
 struct vfs_counts {
-    uint64_t clients, ofds, nodes, pages;
+    uint64_t clients, ofds, nodes, pages, proc_nodes;
 };
 struct vfs_counts v_counts(void);
 int v_same_counts(struct vfs_counts a, struct vfs_counts b);

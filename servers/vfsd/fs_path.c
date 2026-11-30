@@ -2,7 +2,9 @@
 #include <fastix/errno.h>
 #include <libos/mem.h>
 
+#include "devfs.h"
 #include "fsops.h"
+#include "procfs.h"
 #include "tmpfs.h"
 #include "vfsd.h"
 
@@ -454,33 +456,42 @@ int64_t fs_fchdir(struct client *c, const uint64_t a[6])
     return o->owner == FASTIX_OWNER_VFSD ? set_cwd(c, o->v) : -FASTIX_ENOTDIR;
 }
 
-/* Builds the cwd path backwards at the end of path1. Returns its start or NULL (-ENOENT). */
-static char *cwd_path(const struct client *c, size_t *len)
+/* Builds the absolute path of directory `dir` backwards at the end of buf (cap bytes). */
+char *vfs_dir_path(struct vnode *dir, char *buf, size_t cap, size_t *len)
 {
-    char *end = path1 + sizeof(path1) - 1, *p = end;
+    if (cap < 2 || dir == NULL) {
+        return NULL;
+    }
+    char *end = buf + cap - 1, *p = end;
     *end = '\0';
-    struct vnode *cur = c->cwd;
+    struct vnode *cur = dir;
+    vnode_get(cur);
     while (cur != vfs_root()) {
         if (cur == cur->mnt->root && cur->mnt->mountpoint != NULL) {
-            cur = cur->mnt->mountpoint;
+            struct vnode *mp = cur->mnt->mountpoint;
+            vnode_get(mp);
+            vnode_put(cur);
+            cur = mp;
             continue;
         }
         const char *name;
         size_t n;
         struct vnode *parent = cur->ops->parent(cur);
         if (parent == NULL || cur->ops->dir_name(cur, &name, &n) != 0 ||
-            (size_t)(p - path1) < n + 1) {
+            (size_t)(p - buf) < n + 1) {
             if (parent != NULL) {
                 vnode_put(parent);
             }
+            vnode_put(cur);
             return NULL;
         }
         p -= n;
         memcpy(p, name, n);
         *--p = '/';
-        vnode_put(parent); /* still linked into the tree, so cur's parent stays alive */
+        vnode_put(cur);
         cur = parent;
     }
+    vnode_put(cur);
     if (p == end) {
         *--p = '/';
     }
@@ -491,7 +502,7 @@ static char *cwd_path(const struct client *c, size_t *len)
 int64_t fs_getcwd(struct client *c, const uint64_t a[6])
 {
     size_t len = 0;
-    const char *p = cwd_path(c, &len);
+    const char *p = vfs_dir_path(c->cwd, path1, sizeof(path1), &len);
     if (p == NULL) {
         return -FASTIX_ENOENT;
     }
@@ -590,7 +601,7 @@ int64_t fs_newfstatat(struct client *c, const uint64_t a[6])
     return err;
 }
 
-/* ---- mounts (tmpfs only for now; root only) ---- */
+/* ---- mounts (tmpfs, devfs, procfs; root only) ---- */
 
 int64_t fs_mount(struct client *c, const uint64_t a[6])
 {
@@ -599,8 +610,17 @@ int64_t fs_mount(struct client *c, const uint64_t a[6])
         return -FASTIX_EPERM;
     }
     int64_t err = ustr(c->slot, a[2], path2, sizeof(path2));
-    if (err == 0 && memcmp(path2, "tmpfs", 6) != 0) {
-        err = -FASTIX_ENODEV;
+    const char *fstype = NULL;
+    if (err == 0) {
+        if (memcmp(path2, "tmpfs", 6) == 0) {
+            fstype = "tmpfs";
+        } else if (memcmp(path2, "devfs", 6) == 0) {
+            fstype = "devfs";
+        } else if (memcmp(path2, "procfs", 7) == 0) {
+            fstype = "procfs";
+        } else {
+            err = -FASTIX_ENODEV;
+        }
     }
     if (err == 0) {
         err = walk_at(c, FASTIX_AT_FDCWD, a[1], WALK_FOLLOW, path1, &w1);
@@ -610,10 +630,16 @@ int64_t fs_mount(struct client *c, const uint64_t a[6])
     }
     struct vnode *root = NULL;
     if (err == 0) {
-        err = tmpfs_new(MOUNT_TMPFS_BYTES, 01777u, &cr, &root);
+        if (fstype[0] == 't') {
+            err = tmpfs_new(MOUNT_TMPFS_BYTES, 01777u, &cr, &root);
+        } else if (fstype[0] == 'd') {
+            err = devfs_new(&cr, &root);
+        } else {
+            err = procfs_new(&cr, &root);
+        }
     }
     if (err == 0) {
-        err = vfs_mount(w1.v, root);
+        err = vfs_mount_typed(w1.v, root, fstype);
         if (err != 0) {
             root->ops->destroy(root);
         }
@@ -636,6 +662,58 @@ int64_t fs_umount2(struct client *c, const uint64_t a[6])
         err = vfs_umount(w1.v);
         if (err == 0) {
             w1.v = NULL; /* freed together with the filesystem */
+        }
+    }
+    walk_done(&w1);
+    return err;
+}
+
+/* Resolves and loads an executable into FASTIX_VFSD_EXEC_BASE for procd execve/posix_spawn. */
+int64_t fs_exec_load(struct client *c, uint64_t out_extra[4])
+{
+    const char *src_path = (const char *)(uintptr_t)FASTIX_VFSD_EXEC_BASE;
+    size_t plen = 0;
+    while (plen < FASTIX_PATH_MAX && src_path[plen] != '\0') {
+        path1[plen] = src_path[plen];
+        plen++;
+    }
+    if (plen == FASTIX_PATH_MAX) {
+        return -FASTIX_ENAMETOOLONG;
+    }
+    path1[plen] = '\0';
+
+    struct cred cr = client_cred(c);
+    int64_t err = vfs_walk(&cr, vfs_root(), c->cwd, path1, WALK_FOLLOW, &w1);
+    if (err == 0) {
+        if (!vnode_is_reg(w1.v)) {
+            err = -FASTIX_EACCES;
+        } else {
+            err = vnode_access(w1.v, &cr, FASTIX_X_OK);
+        }
+    }
+    if (err == 0 && (uint64_t)w1.v->size > FASTIX_VFSD_EXEC_MAX) {
+        err = -FASTIX_ENOMEM;
+    }
+    if (err == 0) {
+        uint8_t *dst = (uint8_t *)(uintptr_t)FASTIX_VFSD_EXEC_BASE;
+        uint64_t total = (uint64_t)w1.v->size;
+        uint64_t done = 0;
+        while (done < total) {
+            int64_t n = w1.v->ops->read(w1.v, done, dst + done, (size_t)(total - done));
+            if (n < 0) {
+                err = n;
+                break;
+            }
+            if (n == 0) {
+                break;
+            }
+            done += (uint64_t)n;
+        }
+        if (err == 0) {
+            out_extra[0] = done;
+            out_extra[1] = w1.v->mode;
+            out_extra[2] = w1.v->uid;
+            out_extra[3] = w1.v->gid;
         }
     }
     walk_done(&w1);

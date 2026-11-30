@@ -11,10 +11,12 @@
 #include <fastix/vdso.h>
 #include <fastix/vspace.h>
 #include <libos/assert.h>
+#include <libos/mem.h>
 #include <libos/slab.h>
 
 #include "cspace.h"
 #include "devboot.h"
+#include "exec.h"
 #include "futex.h"
 #include "heap.h"
 #include "pipe.h"
@@ -34,6 +36,7 @@ static struct proc *table[FASTIX_MAX_PROCS]; /* slot = pid % FASTIX_MAX_PROCS */
 static uint64_t n_procs;
 static uint32_t last_pid;
 static uint16_t next_gen = 1;
+static uint64_t total_ram_bytes;
 static seL4_CPtr endpoint;
 static seL4_CPtr sched_control;
 
@@ -190,6 +193,10 @@ static int proc_alloc(struct proc *parent, uint32_t ppid, struct proc **out)
         p->egid = parent->egid;
         p->sgid = parent->sgid;
         p->umask = parent->umask;
+        memcpy(p->comm, parent->comm, sizeof(p->comm));
+        memcpy(p->exe, parent->exe, sizeof(p->exe));
+        memcpy(p->cmdline, parent->cmdline, sizeof(p->cmdline));
+        p->cmdline_len = parent->cmdline_len;
     } else {
         p->pgid = pid;
         p->sid = pid;
@@ -225,6 +232,8 @@ static void thread_release(struct thread *t)
     } else if (t->park_kind == PARK_PIPE_READ || t->park_kind == PARK_PIPE_WRITE ||
                t->park_kind == PARK_EFD_READ || t->park_kind == PARK_EFD_WRITE) {
         pipe_cancel_wait(t);
+    } else if (t->park_kind == PARK_EXEC_WAIT) {
+        exec_cancel_wait(t);
     }
     if (t->park_reply != NULL) {
         reply_put(t->park_reply);
@@ -418,6 +427,8 @@ int proc_spawn(const struct load_args *la, uint32_t ppid, struct proc **out)
     args.egid = p->egid;
     args.vdso_ehdr = FASTIX_VDSO_CODE_ADDR;
     if ((err = loader_load(p->vs, &args, &entry, &sp)) == 0) {
+        proc_set_exec_meta(p, la->argv != NULL && la->argv[0] != NULL ? la->argv[0] : "",
+                           la->argv);
         if (p->pid == 1) {
             err = devboot_install_devd_ep(p);
         }
@@ -728,4 +739,52 @@ void proc_exit(struct proc *p, int status)
         proc_wake_waiter(parent);
     }
 }
+
+void proc_set_exec_meta(struct proc *p, const char *exe_path, const char *const *argv)
+{
+    memset(p->comm, 0, sizeof(p->comm));
+    memset(p->exe, 0, sizeof(p->exe));
+    memset(p->cmdline, 0, sizeof(p->cmdline));
+    p->cmdline_len = 0;
+
+    if (exe_path != NULL) {
+        size_t n = 0;
+        const char *base = exe_path;
+        while (exe_path[n] != '\0') {
+            if (exe_path[n] == '/') {
+                base = exe_path + n + 1;
+            }
+            n++;
+        }
+        size_t elen = n < sizeof(p->exe) - 1 ? n : sizeof(p->exe) - 1;
+        memcpy(p->exe, exe_path, elen);
+        size_t blen = 0;
+        while (base[blen] != '\0' && blen < sizeof(p->comm) - 1) {
+            p->comm[blen] = base[blen];
+            blen++;
+        }
+    }
+    if (argv != NULL) {
+        size_t pos = 0;
+        for (size_t i = 0; argv[i] != NULL && pos < sizeof(p->cmdline); i++) {
+            const char *s = argv[i];
+            for (size_t k = 0; s[k] != '\0' && pos + 1 < sizeof(p->cmdline); k++) {
+                p->cmdline[pos++] = s[k];
+            }
+            p->cmdline[pos++] = '\0';
+        }
+        p->cmdline_len = (uint16_t)pos;
+    }
+}
+
+void proc_set_total_ram(uint64_t bytes)
+{
+    total_ram_bytes = bytes;
+}
+
+uint64_t proc_total_ram(void)
+{
+    return total_ram_bytes;
+}
+
 

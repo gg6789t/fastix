@@ -1,0 +1,17 @@
+/*
+ * devfs.h - virtual /dev filesystem: null, zero, full, random, urandom, console,
+ * vda (VirtIO block), pts/, and shm/. Talks downward to isolated Rank 20 drivers.
+ */
+#ifndef VFSD_DEVFS_H
+#define VFSD_DEVFS_H
+
+#include <libos/compiler.h>
+
+#include "vnode.h"
+
+void devfs_module_init(void);
+
+/* Creates a new devfs instance; *root gets 1 reference (pass to vfs_mount_typed). */
+LIBOS_MUST_CHECK int devfs_new(const struct cred *cr, struct vnode **root);
+
+#endif /* VFSD_DEVFS_H */

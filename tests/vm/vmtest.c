@@ -423,6 +423,7 @@ _Noreturn void prog_main(uint64_t *sp)
     run_pipe_tests();
     run_dev_tests();
     run_vfs_tests();
+    run_fs4d_tests();
     kprint_str("vmtest: failures=");
     kprint_u64((uint64_t)failures);
     kprint_str("\n");

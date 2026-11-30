@@ -41,14 +41,30 @@ _Static_assert(sizeof(struct elf64_phdr) == ELF64_PHDR_SIZE, "ELF64 program head
 #define ELF_VERSION     1
 #define ELF_PT_LOAD     1
 
-int elf_open(struct elf_image *img, const void *data, size_t size, uint16_t machine)
+static int img_read(const struct elf_image *img, uint64_t off, void *dst, size_t len)
+{
+    if (img->read != NULL) {
+        return img->read(img->read_ctx, off, dst, len);
+    }
+    memcpy(dst, img->data + off, len);
+    return 0;
+}
+
+static int open_common(struct elf_image *img, const void *data, elf_read_fn read, void *ctx,
+                       size_t size, uint16_t machine)
 {
     struct elf64_ehdr eh;
 
     if (size < sizeof(eh)) {
         return -FASTIX_ENOEXEC;
     }
-    memcpy(&eh, data, sizeof(eh));
+    img->data = data;
+    img->read = read;
+    img->read_ctx = ctx;
+    img->size = size;
+    if (img_read(img, 0, &eh, sizeof(eh)) != 0) {
+        return -FASTIX_ENOEXEC;
+    }
     if (eh.ident[0] != 0x7F || eh.ident[1] != 'E' || eh.ident[2] != 'L' || eh.ident[3] != 'F' ||
         eh.ident[4] != ELF_CLASS64 || eh.ident[5] != ELF_DATA2LSB ||
         eh.ident[6] != ELF_VERSION) {
@@ -62,8 +78,6 @@ int elf_open(struct elf_image *img, const void *data, size_t size, uint16_t mach
     if (eh.phoff > size || (uint64_t)eh.phnum * sizeof(struct elf64_phdr) > size - eh.phoff) {
         return -FASTIX_ENOEXEC;
     }
-    img->data = data;
-    img->size = size;
     img->type = eh.type;
     img->entry = eh.entry;
     img->phoff = eh.phoff;
@@ -72,6 +86,20 @@ int elf_open(struct elf_image *img, const void *data, size_t size, uint16_t mach
     img->lo = 0;
     img->hi = 0; /* nothing is loadable until elf_set_load */
     return 0;
+}
+
+int elf_open(struct elf_image *img, const void *data, size_t size, uint16_t machine)
+{
+    return open_common(img, data, NULL, NULL, size, machine);
+}
+
+int elf_open_reader(struct elf_image *img, size_t size, uint16_t machine, elf_read_fn read,
+                    void *ctx)
+{
+    if (read == NULL) {
+        return -FASTIX_EINVAL;
+    }
+    return open_common(img, NULL, read, ctx, size, machine);
 }
 
 int elf_set_load(struct elf_image *img, uint64_t bias, uint64_t lo, uint64_t hi)
@@ -91,11 +119,9 @@ int elf_set_load(struct elf_image *img, uint64_t bias, uint64_t lo, uint64_t hi)
 }
 
 /* Reads program header `index` (the caller checked index < phnum). */
-static struct elf64_phdr read_phdr(const struct elf_image *img, unsigned index)
+static int read_phdr(const struct elf_image *img, unsigned index, struct elf64_phdr *ph)
 {
-    struct elf64_phdr ph;
-    memcpy(&ph, img->data + img->phoff + (uint64_t)index * sizeof(ph), sizeof(ph));
-    return ph;
+    return img_read(img, img->phoff + (uint64_t)index * sizeof(*ph), ph, sizeof(*ph));
 }
 
 uint64_t elf_phdr_addr(const struct elf_image *img)
@@ -120,7 +146,10 @@ int elf_segment(const struct elf_image *img, unsigned index, struct elf_segment 
     if (index >= img->phnum) {
         return -FASTIX_ENOEXEC;
     }
-    struct elf64_phdr ph = read_phdr(img, index);
+    struct elf64_phdr ph;
+    if (read_phdr(img, index, &ph) != 0) {
+        return -FASTIX_ENOEXEC;
+    }
     if (ph.type != ELF_PT_LOAD || ph.memsz == 0) {
         return 0;
     }

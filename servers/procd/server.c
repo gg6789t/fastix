@@ -150,12 +150,7 @@ static enum outcome sys_vfork(struct call *c)
 
 static enum outcome sys_execve(struct call *c)
 {
-    int err = proc_execve(c->t, c->arg[0], c->arg[1], c->arg[2]);
-    if (err == 0) {
-        return OUT_NONE; /* caller is already running the new image */
-    }
-    c->ret[0] = (uint64_t)(int64_t)err;
-    return OUT_REPLY;
+    return park_for_vfs(c, start_execve);
 }
 
 

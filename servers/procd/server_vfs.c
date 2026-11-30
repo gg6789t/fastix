@@ -9,19 +9,21 @@
 #include "proc.h"
 #include "server_internal.h"
 
-/* Runs `start` (fork, posix_spawn, pipe2, eventfd2); on 0 parks the caller until vfsd has
- * finished, and vfslink answers it. */
+/* Runs `start` (fork, execve, posix_spawn, pipe2, eventfd2); on 0 the caller stays parked
+ * (PARK_VFS or PARK_EXEC_WAIT) until vfsd/exec finishes and answers it. */
 enum outcome park_for_vfs(struct call *c, int (*start)(struct call *c))
 {
     struct reply_obj *rep;
     int err = take_reply(&rep);
     if (err == 0) {
+        c->t->park_reply = rep;
+        c->t->park_kind = PARK_VFS;
         err = start(c);
         if (err == 0) {
-            c->t->park_reply = rep;
-            c->t->park_kind = PARK_VFS;
             return OUT_PARKED;
         }
+        c->t->park_reply = NULL;
+        c->t->park_kind = PARK_NONE;
         untake_reply(rep);
     }
     c->ret[0] = (uint64_t)(int64_t)err;
@@ -34,9 +36,14 @@ int start_fork(struct call *c)
     return proc_fork(c->t, &child);
 }
 
+int start_execve(struct call *c)
+{
+    return proc_execve_start(c->t, c->arg[0], c->arg[1], c->arg[2]);
+}
+
 int start_spawn(struct call *c)
 {
-    return proc_posix_spawn(c->t, c->arg[0]);
+    return proc_posix_spawn_start(c->t, c->arg[0]);
 }
 
 int start_pipe2(struct call *c)

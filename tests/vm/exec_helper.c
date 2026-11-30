@@ -116,6 +116,18 @@ static int run_check(uint64_t *sp)
         }
         return 92;
     }
+    if (str_eq(argv[1], "check_dyn")) {
+        if (argc != 4) return 45;
+        if (!str_eq(argv[0], "/bin/exec_helper")) return 46;
+        if (!str_eq(argv[2], "./dyn_sh")) return 47;
+        if (!str_eq(argv[3], "ok")) return 48;
+        return 95;
+    }
+    if (str_eq(argv[1], "check_suid")) {
+        if (info->uid != 1000 || info->euid != 0) return 51;
+        if (aux_get(aux, FASTIX_AT_SECURE) != 1) return 52;
+        return 96;
+    }
     return 50;
 }
 

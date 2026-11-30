@@ -14,6 +14,7 @@
 
 #include "cspace.h"
 #include "devboot.h"
+#include "exec.h"
 #include "frame.h"
 #include "futex.h"
 #include "images.h"
@@ -112,11 +113,15 @@ static const char *setup(const seL4_BootInfo *bi)
     if (frame_init() != 0) {
         return "frame scratch window";
     }
+    if (images_init() != 0) {
+        return "initramfs frames";
+    }
     vms_module_init();
     reply_module_init();
     sig_module_init();
     futex_module_init();
     pipe_module_init();
+    exec_module_init();
     if (vfslink_init() != 0) {
         return "vfsd link";
     }
@@ -146,8 +151,11 @@ static const char *start_init(void)
         .random_seed = arch_read_counter(),
     };
     struct proc *init;
-
-    return proc_spawn(&la, 0, &init) == 0 ? NULL : "spawning PID 1";
+    int err = proc_spawn(&la, 0, &init);
+    if (err == 0) {
+        proc_set_exec_meta(init, "/bin/vmtest", argv);
+    }
+    return err == 0 ? NULL : "spawning PID 1";
 }
 
 _Noreturn void procd_main(seL4_BootInfo *bi)
@@ -161,6 +169,7 @@ _Noreturn void procd_main(seL4_BootInfo *bi)
     const char *problem = check_bootinfo(bi, &t);
     if (problem == NULL) {
         kprint_str("[FASTIX-TEST PASS] bootinfo_summary\n");
+        proc_set_total_ram(t.ram_bytes);
         problem = setup(bi);
     }
     if (problem == NULL) {

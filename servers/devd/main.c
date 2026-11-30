@@ -194,6 +194,11 @@ _Noreturn void devd_main(const struct devd_bootinfo *bi)
         for (;;) {
         }
     }
+    if (drv_images_init((const void *)(uintptr_t)bi->initramfs_vaddr, bi->initramfs_size) != 0) {
+        kprint_str("devd: failed to load driver ELFs from initramfs\n");
+        for (;;) {
+        }
+    }
 
     struct dtb_view dtb;
     if (dtb_validate((const void *)(uintptr_t)bi->dtb_vaddr, bi->dtb_size, &dtb) != 0) {

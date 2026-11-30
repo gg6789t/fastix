@@ -41,6 +41,8 @@
 #define DEVD_VADDR_DTB_MAX_SIZE 65536
 #define DEVD_VADDR_SCRATCH      0x0000000010100000ULL   /* 1 page scratch for loading/probing */
 #define DEVD_VADDR_STACK_TOP    0x0000000010200000ULL   /* 16 KB stack below */
+#define DEVD_VADDR_INITRAMFS    0x0000000010400000ULL   /* read-only initramfs.cpio (up to 4 MB) */
+#define DEVD_VADDR_INITRAMFS_MAX (4ULL << 20)
 
 /* devd endpoint badge layout: type[63:60] | drv_id[31:0]. */
 #define DEVD_BADGE_TYPE_SHIFT   60
@@ -70,9 +72,10 @@
 #define DRV_VADDR_DMA_1         0x0000000000831000
 #define DRV_VADDR_STACK_TOP     0x0000000000900000
 
-/* procd server-control IPC labels (FASTIX_BADGE_SERVER, Rank 20 -> Rank 10). */
+/* procd server-control IPC labels (FASTIX_BADGE_SERVER, Rank 20/30 -> Rank 10). */
 #define FASTIX_SRV_SET_REALTIME_NS  0xE00   /* MR0 = epoch_ns -> updates VDSO realtime offset */
 #define FASTIX_SRV_REGISTER_DRV     0xE01   /* MR0 = drv_kind, extraCap0 = driver service_ep */
+#define FASTIX_SRV_GET_DRV_EP       0xE02   /* vfsd only: MR0 = drv_kind -> installs in FASTIX_CAP_DRV_FIRST + kind */
 
 /* procd server-id values stored in badge pid field for FASTIX_BADGE_SERVER. */
 #define FASTIX_SRVID_DEVD           1
@@ -119,7 +122,8 @@ struct devd_bootinfo {
     uint32_t dev_ut_count;
     uint64_t dtb_vaddr;
     uint32_t dtb_size;
-    uint32_t _pad;
+    uint32_t initramfs_size;
+    uint64_t initramfs_vaddr;
     struct devd_ut_desc dev_uts[FASTIX_DEVD_MAX_DEV_UTS];
 };
 

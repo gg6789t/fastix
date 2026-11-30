@@ -16,6 +16,7 @@ sel4_configure_platform_settings()
 ApplyData61ElfLoaderSettings(${KernelPlatform} ${KernelSel4Arch})
 
 project(fastix C ASM)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 include("${SEL4_TOOLS_DIR}/cmake-tool/helpers/cpio.cmake")
 include("${SEL4_TOOLS_DIR}/cmake-tool/helpers/rootserver.cmake")
@@ -66,6 +67,7 @@ add_library(libos STATIC
     libs/libos/alloc/slab.c
     libs/libos/alloc/ut_buddy.c
     libs/libos/cap/slot_alloc.c
+    libs/libos/cpio/cpio.c
     libs/libos/ds/hashtab.c
     libs/libos/ds/radix.c
     libs/libos/ds/rtree.c
@@ -86,7 +88,7 @@ fastix_sel4_target(libdriver)
 target_include_directories(libdriver PUBLIC libs/libdriver/include)
 target_link_libraries(libdriver PRIVATE libos)
 
-# --- isolated drivers (embedded into devd until vfsd/cpiofs loads them in Step 4D) ---
+# --- isolated drivers (packed into initramfs.cpio under /lib/drivers/) ---
 set(FASTIX_BIN_LINK_FLAGS
     -nostdlib -Wl,-e,_start -Wl,-z,max-page-size=4096 -Wl,--build-id=none -Wl,--gc-sections)
 
@@ -107,47 +109,31 @@ fastix_driver(virtio_blk drivers/virtio_blk/main.c)
 fastix_driver(fault_test drivers/fault_test/main.c)
 
 set(FASTIX_DRIVERS uart_pl011 rtc_pl031 virtio_rng virtio_blk fault_test)
-set(DEVD_IMAGES_ASM "${CMAKE_CURRENT_BINARY_DIR}/devd_images.S")
-set(devd_images_text "")
-set(devd_image_files "")
+set(driver_stripped_files "")
 foreach(drv IN LISTS FASTIX_DRIVERS)
-    string(APPEND devd_images_text
-"    .section .fastix_drivers, \"a\"
-    .balign 16
-    .global fastix_drv_${drv}_start
-fastix_drv_${drv}_start:
-    .incbin \"${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped\"
-    .global fastix_drv_${drv}_end
-fastix_drv_${drv}_end:
-")
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped"
         COMMAND ${CMAKE_OBJCOPY} --strip-all "${CMAKE_CURRENT_BINARY_DIR}/${drv}"
                 "${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped"
         DEPENDS ${drv} VERBATIM)
-    list(APPEND devd_image_files "${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped")
+    list(APPEND driver_stripped_files "${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped")
 endforeach()
-add_custom_target(stripped_drivers DEPENDS ${devd_image_files})
-file(WRITE "${DEVD_IMAGES_ASM}" "${devd_images_text}")
-set_source_files_properties("${DEVD_IMAGES_ASM}" PROPERTIES OBJECT_DEPENDS "${devd_image_files}")
 
-# --- devd: isolated device manager & driver supervisor ---
+# --- devd: isolated device manager & driver supervisor (loads drivers from initramfs.cpio) ---
 add_executable(devd
     servers/devd/start.S
     servers/devd/main.c
     servers/devd/kobj.c
     servers/devd/spawn.c
-    servers/devd/images.c
-    "${DEVD_IMAGES_ASM}")
+    servers/devd/images.c)
 fastix_sel4_target(devd)
 target_compile_options(devd PRIVATE $<$<COMPILE_LANGUAGE:C>:-ffunction-sections -fdata-sections>)
 target_link_libraries(devd PRIVATE libdriver libos)
 target_link_options(devd PRIVATE ${FASTIX_BIN_LINK_FLAGS} -static
     -Wl,--image-base=${FASTIX_EXEC_BASE})
 set_target_properties(devd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-add_dependencies(devd stripped_drivers)
 
-# --- test programs (embedded in procd until vfsd can load files) ---
+# --- user programs (packed into initramfs.cpio under /bin/) ---
 set(TEST_LINK_FLAGS -nostdlib -Wl,-e,_start -Wl,-z,max-page-size=4096 -Wl,--build-id=none)
 function(fastix_test_program name)
     add_executable(${name} tests/vm/start.S ${ARGN})
@@ -159,7 +145,7 @@ endfunction()
 
 fastix_test_program(vmtest tests/vm/vmtest.c tests/vm/test_proc.c tests/vm/test_sig.c
                     tests/vm/test_wait.c tests/vm/test_thread.c tests/vm/test_pipe.c tests/vm/test_dev.c
-                    tests/vm/test_vfs.c tests/vm/test_vfs2.c tests/vm/vfsutil.c)
+                    tests/vm/test_vfs.c tests/vm/test_vfs2.c tests/vm/test_fs4d.c tests/vm/vfsutil.c)
 target_link_options(vmtest PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 fastix_test_program(hello_static tests/vm/hello.c)
 target_link_options(hello_static PRIVATE ${TEST_LINK_FLAGS} -static
@@ -172,14 +158,60 @@ fastix_test_program(exec_helper tests/vm/exec_helper.c)
 target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
     -Wl,--image-base=${FASTIX_EXEC_BASE})
 
+set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
+set(bin_stripped_files "")
+foreach(bin IN LISTS FASTIX_INITRAMFS_BINS)
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped"
+        COMMAND ${CMAKE_OBJCOPY} --strip-all "${CMAKE_CURRENT_BINARY_DIR}/${bin}"
+                "${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped"
+        DEPENDS ${bin} VERBATIM)
+    list(APPEND bin_stripped_files "${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped")
+endforeach()
+
+# --- initramfs.cpio: deterministic SVR4 newc CPIO archive ---
+set(FASTIX_INITRAMFS "${CMAKE_CURRENT_BINARY_DIR}/initramfs.cpio")
+set(INITRAMFS_ARGS
+    --out "${FASTIX_INITRAMFS}"
+    --dir bin:0755 --dir dev:0755 --dir proc:0555 --dir tmp:01777
+    --dir lib:0755 --dir lib/drivers:0755 --dir etc:0755
+    --text "etc/hostname=fastix\\n:0644"
+    --text "bin/sh_basic=#!  /bin/exec_helper   -flag1  \\n# body\\n:0755"
+    --text "bin/sh_chain1=#!/bin/sh_chain2\\n:0755"
+    --text "bin/sh_chain2=#!/bin/sh_chain3\\n:0755"
+    --text "bin/sh_chain3=#!/bin/sh_chain4\\n:0755"
+    --text "bin/sh_chain4=#!/bin/exec_helper a4\\n:0755"
+    --text "bin/sh_too_deep=#!/bin/sh_chain1\\n:0755"
+    --text "bin/sh_loop=#!/bin/sh_loop\\n:0755"
+    --text "bin/sh_bad=#!   \\n:0755"
+    --text "bin/not_elf=this is not an ELF binary\\n:0755"
+    --symlink "bin/hello_link=hello_static")
+foreach(bin IN LISTS FASTIX_INITRAMFS_BINS)
+    list(APPEND INITRAMFS_ARGS --file "bin/${bin}=${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped:0755")
+endforeach()
+foreach(drv IN LISTS FASTIX_DRIVERS)
+    list(APPEND INITRAMFS_ARGS --file "lib/drivers/${drv}=${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped:0755")
+endforeach()
+
+add_custom_command(
+    OUTPUT "${FASTIX_INITRAMFS}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/mkinitramfs.py"
+            ${INITRAMFS_ARGS}
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mkinitramfs.py"
+            ${bin_stripped_files} ${driver_stripped_files}
+    VERBATIM)
+
 # --- vfsd: VFS server, run by procd as a system process (docs/adr/0003-vfsd-core.md) ---
 add_executable(vfsd
     servers/vfsd/start.S
     servers/vfsd/client.c
+    servers/vfsd/cpiofs.c
+    servers/vfsd/devfs.c
     servers/vfsd/fs_file.c
     servers/vfsd/fs_path.c
     servers/vfsd/main.c
     servers/vfsd/namei.c
+    servers/vfsd/procfs.c
     servers/vfsd/tmpfs.c
     servers/vfsd/vnode.c)
 fastix_sel4_target(vfsd)
@@ -189,13 +221,13 @@ target_link_libraries(vfsd PRIVATE libos)
 target_link_options(vfsd PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 set_target_properties(vfsd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
-# Embed stripped copies of the programs into procd's read-only data
-# (order = image index; images.c). Unstripped files stay in build/ for debugging.
-set(FASTIX_IMAGES vmtest hello_static hello_pie exec_helper devd vfsd)
+# Embed only the two core bootstrap servers (devd, vfsd) and initramfs.cpio into procd.
+# Unstripped ELFs stay in build/ for debugging.
+set(FASTIX_BOOT_SERVERS devd vfsd)
 set(IMAGES_ASM "${CMAKE_CURRENT_BINARY_DIR}/images.S")
 set(images_text "")
-set(image_files "")
-foreach(img IN LISTS FASTIX_IMAGES)
+set(image_files "${FASTIX_INITRAMFS}")
+foreach(img IN LISTS FASTIX_BOOT_SERVERS)
     string(APPEND images_text
 "    .section .rodata.image_${img}, \"a\"
     .balign 16
@@ -212,6 +244,15 @@ fastix_image_${img}_end:
         DEPENDS ${img} VERBATIM)
     list(APPEND image_files "${CMAKE_CURRENT_BINARY_DIR}/${img}.stripped")
 endforeach()
+string(APPEND images_text
+"    .section .rodata.image_initramfs, \"a\"
+    .balign 16
+    .global fastix_image_initramfs_start
+fastix_image_initramfs_start:
+    .incbin \"${FASTIX_INITRAMFS}\"
+    .global fastix_image_initramfs_end
+fastix_image_initramfs_end:
+")
 add_custom_target(stripped_images DEPENDS ${image_files})
 file(WRITE "${IMAGES_ASM}" "${images_text}")
 set_source_files_properties("${IMAGES_ASM}" PROPERTIES OBJECT_DEPENDS "${image_files}")

@@ -15,7 +15,7 @@ void vnode_get(struct vnode *v)
 void vnode_put(struct vnode *v)
 {
     v->mnt->refs--;
-    if (--v->refs == 0 && v->nlink == 0) {
+    if (--v->refs == 0 && (v->nlink == 0 || v->transient)) {
         v->ops->free(v);
     }
 }
@@ -55,6 +55,7 @@ void vnode_stat(const struct vnode *v, struct fastix_stat *st)
     st->st_nlink = v->nlink;
     st->st_uid = v->uid;
     st->st_gid = v->gid;
+    st->st_rdev = v->rdev;
     st->st_size = v->size;
     st->st_blksize = FASTIX_PAGE_SIZE;
     st->st_blocks = (v->size + 511) / 512;
@@ -81,13 +82,14 @@ int vfs_mount_root(struct vnode *root, struct mount **out)
         return -FASTIX_ENOMEM;
     }
     m->root = root;
+    m->fs_type = "tmpfs";
     root->mnt = m;
     m->refs = root->refs;
     *out = m;
     return 0;
 }
 
-int vfs_mount(struct vnode *on, struct vnode *root)
+int vfs_mount_typed(struct vnode *on, struct vnode *root, const char *fs_type)
 {
     if (!vnode_is_dir(on)) {
         return -FASTIX_ENOTDIR;
@@ -100,6 +102,7 @@ int vfs_mount(struct vnode *on, struct vnode *root)
         return -FASTIX_ENOMEM;
     }
     m->root = root;
+    m->fs_type = fs_type != NULL ? fs_type : "unknown";
     root->mnt = m;
     m->refs = root->refs;
     m->mountpoint = on;
@@ -107,6 +110,19 @@ int vfs_mount(struct vnode *on, struct vnode *root)
     vnode_get(on);
     on->covered = m;
     return 0;
+}
+
+int vfs_mount(struct vnode *on, struct vnode *root)
+{
+    return vfs_mount_typed(on, root, "tmpfs");
+}
+
+const struct mount *vfs_mount_at(uint32_t idx)
+{
+    if (idx >= VFS_MAX_MOUNTS || mounts[idx].root == NULL) {
+        return NULL;
+    }
+    return &mounts[idx];
 }
 
 int vfs_umount(struct vnode *root)

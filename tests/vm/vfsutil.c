@@ -182,10 +182,15 @@ int64_t v_getdents(int64_t fd, void *buf, uint64_t len)
     return r;
 }
 
-int64_t v_mount_tmpfs(const char *target)
+int64_t v_mount(const char *target, const char *fstype)
 {
     return fastix_vfs5(FASTIX_SYS_mount, put(OFF_P2, "none"), put(OFF_P1, target),
-                       put(OFF_DATA, "tmpfs"), 0, 0);
+                       put(OFF_DATA, fstype), 0, 0);
+}
+
+int64_t v_mount_tmpfs(const char *target)
+{
+    return v_mount(target, "tmpfs");
 }
 
 int64_t v_umount(const char *target)
@@ -227,15 +232,16 @@ struct vfs_counts v_counts(void)
 {
     uint64_t more[FASTIX_CALL_MORE];
     (void)fastix_vfs(FASTIX_VFS_TEST_STATS, 0, NULL, more);
-    return (struct vfs_counts){ more[0], more[1], more[2], more[3] };
+    return (struct vfs_counts){ more[0], more[1], more[2], more[3], more[4] };
 }
 
 int v_same_counts(struct vfs_counts a, struct vfs_counts b)
 {
-    if (a.clients == b.clients && a.ofds == b.ofds && a.nodes == b.nodes && a.pages == b.pages) {
+    if (a.clients == b.clients && a.ofds == b.ofds && a.nodes == b.nodes && a.pages == b.pages &&
+        a.proc_nodes == b.proc_nodes) {
         return 1;
     }
-    kprint_str("  vfsd counts differ (clients ofds nodes pages): ");
+    kprint_str("  vfsd counts differ (clients ofds nodes pages proc): ");
     kprint_u64(a.clients);
     kprint_str(" ");
     kprint_u64(a.ofds);
@@ -243,6 +249,8 @@ int v_same_counts(struct vfs_counts a, struct vfs_counts b)
     kprint_u64(a.nodes);
     kprint_str(" ");
     kprint_u64(a.pages);
+    kprint_str(" ");
+    kprint_u64(a.proc_nodes);
     kprint_str(" -> ");
     kprint_u64(b.clients);
     kprint_str(" ");
@@ -251,6 +259,8 @@ int v_same_counts(struct vfs_counts a, struct vfs_counts b)
     kprint_u64(b.nodes);
     kprint_str(" ");
     kprint_u64(b.pages);
+    kprint_str(" ");
+    kprint_u64(b.proc_nodes);
     kprint_str("\n");
     return 0;
 }

@@ -1,26 +1,53 @@
 /*
- * servers/devd/images.c - table of stripped driver ELFs embedded in devd.
- * Replaced by vfsd/cpiofs loading in Step 4D.
+ * servers/devd/images.c - resolves isolated driver ELFs from the read-only
+ * initramfs.cpio mapped into devd (/lib/drivers/<name>).
  */
+#include <fastix/errno.h>
+#include <libos/cpio.h>
+
 #include "devd_internal.h"
 
-extern const uint8_t fastix_drv_uart_pl011_start[], fastix_drv_uart_pl011_end[];
-extern const uint8_t fastix_drv_rtc_pl031_start[], fastix_drv_rtc_pl031_end[];
-extern const uint8_t fastix_drv_virtio_rng_start[], fastix_drv_virtio_rng_end[];
-extern const uint8_t fastix_drv_virtio_blk_start[], fastix_drv_virtio_blk_end[];
-extern const uint8_t fastix_drv_fault_test_start[], fastix_drv_fault_test_end[];
-
-static const struct drv_image drv_images[FASTIX_DRV_COUNT] = {
-    [FASTIX_DRV_UART]  = { "uart_pl011", fastix_drv_uart_pl011_start, fastix_drv_uart_pl011_end },
-    [FASTIX_DRV_RTC]   = { "rtc_pl031",  fastix_drv_rtc_pl031_start,  fastix_drv_rtc_pl031_end  },
-    [FASTIX_DRV_RNG]   = { "virtio_rng", fastix_drv_virtio_rng_start, fastix_drv_virtio_rng_end },
-    [FASTIX_DRV_BLK]   = { "virtio_blk", fastix_drv_virtio_blk_start, fastix_drv_virtio_blk_end },
-    [FASTIX_DRV_FAULT] = { "fault_test", fastix_drv_fault_test_start, fastix_drv_fault_test_end },
+static const char *const drv_paths[FASTIX_DRV_COUNT] = {
+    [FASTIX_DRV_UART]  = "lib/drivers/uart_pl011",
+    [FASTIX_DRV_RTC]   = "lib/drivers/rtc_pl031",
+    [FASTIX_DRV_RNG]   = "lib/drivers/virtio_rng",
+    [FASTIX_DRV_BLK]   = "lib/drivers/virtio_blk",
+    [FASTIX_DRV_FAULT] = "lib/drivers/fault_test",
 };
+
+static const char *const drv_names[FASTIX_DRV_COUNT] = {
+    [FASTIX_DRV_UART]  = "uart_pl011",
+    [FASTIX_DRV_RTC]   = "rtc_pl031",
+    [FASTIX_DRV_RNG]   = "virtio_rng",
+    [FASTIX_DRV_BLK]   = "virtio_blk",
+    [FASTIX_DRV_FAULT] = "fault_test",
+};
+
+static struct drv_image drv_images[FASTIX_DRV_COUNT];
+
+int drv_images_init(const void *initramfs, size_t size)
+{
+    if (initramfs == NULL || size == 0) {
+        return -FASTIX_EINVAL;
+    }
+    for (uint32_t k = 0; k < FASTIX_DRV_COUNT; k++) {
+        struct cpio_entry e;
+        int err = cpio_find(initramfs, size, drv_paths[k], &e);
+        if (err != 0) {
+            return err;
+        }
+        drv_images[k] = (struct drv_image){
+            .name = drv_names[k],
+            .start = e.data,
+            .end = e.data + e.size,
+        };
+    }
+    return 0;
+}
 
 const struct drv_image *drv_image_get(uint32_t kind)
 {
-    if (kind >= FASTIX_DRV_COUNT) {
+    if (kind >= FASTIX_DRV_COUNT || drv_images[kind].start == NULL) {
         return NULL;
     }
     return &drv_images[kind];

@@ -10,7 +10,10 @@
 #include <libos/kprint.h>
 
 #include "client.h"
+#include "cpiofs.h"
+#include "devfs.h"
 #include "fsops.h"
+#include "procfs.h"
 #include "tmpfs.h"
 #include "vfsd.h"
 
@@ -18,6 +21,17 @@
 #define ROOT_FS_BYTES  (64ULL << 20) /* data limit of the root tmpfs */
 
 static uint8_t *heap_next, *heap_end;
+static uint32_t current_caller_pid;
+
+uint32_t vfs_caller_pid(void)
+{
+    return current_caller_pid;
+}
+
+void vfs_set_caller_pid(uint32_t pid)
+{
+    current_caller_pid = pid;
+}
 
 static int heap_get_page(void *ctx, void **page)
 {
@@ -87,10 +101,10 @@ void work_drain(void)
 {
     uint64_t done = 0;
     int64_t result = 0;
-    int32_t fd0 = -1, fd1 = -1;
+    uint64_t extra[4] = { 0, 0, 0, 0 };
     for (;;) {
-        uint64_t mr[4] = { done, (uint64_t)result, (uint64_t)(int64_t)fd0, (uint64_t)(int64_t)fd1 };
-        uint64_t token = (uint64_t)procd_call(FASTIX_SRV_VFS_WORK, 4, mr);
+        uint64_t mr[6] = { done, (uint64_t)result, extra[0], extra[1], extra[2], extra[3] };
+        uint64_t token = (uint64_t)procd_call(FASTIX_SRV_VFS_WORK, 6, mr);
         if (token == 0) {
             return;
         }
@@ -98,9 +112,8 @@ void work_drain(void)
         uint32_t kind = (uint32_t)seL4_GetMR(1), slot = (uint32_t)seL4_GetMR(2);
         uint32_t pid = (uint32_t)seL4_GetMR(3);
         uint64_t a[4] = { seL4_GetMR(4), seL4_GetMR(5), seL4_GetMR(6), seL4_GetMR(7) };
-        fd0 = -1;
-        fd1 = -1;
-        result = client_work(kind, slot, pid, a, &fd0, &fd1);
+        extra[0] = extra[1] = extra[2] = extra[3] = 0;
+        result = client_work(kind, slot, pid, a, extra);
         done = token;
     }
 }
@@ -115,6 +128,7 @@ static int64_t test_stats(void)
     seL4_SetMR(2, ofd_count());
     seL4_SetMR(3, ts.nodes);
     seL4_SetMR(4, ts.pages);
+    seL4_SetMR(5, procfs_live_nodes());
     return 0;
 }
 
@@ -167,8 +181,10 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     }
     struct client *c = client_from_badge(badge);
     uint32_t owner = 0;
+    current_caller_pid = c != NULL ? c->pid : 0;
     int64_t r = c != NULL ? dispatch(c, seL4_MessageInfo_get_label(info), a, &owner)
                           : -FASTIX_ESRCH;
+    current_caller_pid = 0;
     seL4_SetMR(0, (uint64_t)r);
     if (r == -FASTIX_ESTALEFD) {
         seL4_SetMR(1, owner);
@@ -176,10 +192,29 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     }
 #ifdef FASTIX_TEST_HOOKS
     if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_STATS) {
-        return 5;
+        return 6;
     }
 #endif
     return 1;
+}
+
+static int mount_boot_fs(struct vnode *root, const char *name, size_t nlen, uint32_t mode,
+                         struct vnode *fs_root, const char *fstype)
+{
+    struct cred root_cred = { 0, 0 };
+    struct vnode *dir = NULL;
+    int err = root->ops->lookup(root, name, nlen, &dir);
+    if (err == -FASTIX_ENOENT) {
+        err = root->ops->create(root, name, nlen, FASTIX_S_IFDIR | mode, &root_cred, NULL, 0, &dir);
+    }
+    if (err == 0) {
+        err = vfs_mount_typed(dir, fs_root, fstype);
+        vnode_put(dir);
+    }
+    if (err != 0) {
+        fs_root->ops->destroy(fs_root);
+    }
+    return err;
 }
 
 static int setup(void)
@@ -193,12 +228,37 @@ static int setup(void)
     heap_next = (uint8_t *)(uintptr_t)heap;
     heap_end = heap_next + HEAP_BYTES;
     tmpfs_module_init();
+    devfs_module_init();
+    procfs_module_init();
     struct cred root_cred = { 0, 0 };
     struct vnode *root;
     struct mount *m;
     int err = tmpfs_new(ROOT_FS_BYTES, 0755u, &root_cred, &root);
     if (err == 0) {
         err = vfs_mount_root(root, &m);
+    }
+    if (err == 0) {
+        if (procd_call(FASTIX_SRV_INITRAMFS_INFO, 0, NULL) == 0) {
+            uint64_t ir_addr = seL4_GetMR(1);
+            uint64_t ir_size = seL4_GetMR(2);
+            if (ir_addr != 0 && ir_size != 0) {
+                err = cpio_unpack(root, (const void *)(uintptr_t)ir_addr, (size_t)ir_size);
+            }
+        }
+    }
+    if (err == 0) {
+        struct vnode *dev_root = NULL;
+        err = devfs_new(&root_cred, &dev_root);
+        if (err == 0) {
+            err = mount_boot_fs(root, "dev", 3, 0755u, dev_root, "devfs");
+        }
+    }
+    if (err == 0) {
+        struct vnode *proc_root = NULL;
+        err = procfs_new(&root_cred, &proc_root);
+        if (err == 0) {
+            err = mount_boot_fs(root, "proc", 4, 0555u, proc_root, "procfs");
+        }
     }
     if (err == 0) {
         err = clients_init(root);

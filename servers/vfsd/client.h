@@ -39,6 +39,9 @@ LIBOS_MUST_CHECK int clients_init(struct vnode *root);
 /* The client that sent a call with this badge, or NULL. */
 struct client *client_from_badge(uint64_t badge);
 
+/* Live client with this PID, or NULL (used by procfs /proc/<pid>/{cwd,fd}). */
+struct client *client_find_pid(uint32_t pid);
+
 /* Effective (and real) credentials and umask, read from the client's procinfo page. */
 struct cred client_cred(const struct client *c);
 struct cred client_real_cred(const struct client *c);
@@ -47,9 +50,9 @@ uint32_t client_umask(const struct client *c);
 /* The root directory every client sees (no chroot yet). */
 struct vnode *vfs_root(void);
 
-/* Runs one procd work item; fd0 and fd1 receive the FDs of an INSTALL. */
+/* Runs one procd work item; out_extra receives reply words MR2..MR5. */
 int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a[4],
-                    int32_t *fd0, int32_t *fd1);
+                    uint64_t out_extra[4]);
 
 /* OFDs */
 struct ofd *ofd_new_vnode(struct vnode *v, uint32_t flags); /* takes the caller's v reference */

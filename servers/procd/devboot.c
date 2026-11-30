@@ -18,6 +18,7 @@
 #include "cspace.h"
 #include "devboot.h"
 #include "frame.h"
+#include "images.h"
 #include "kobj.h"
 #include "proc.h"
 #include "server.h"
@@ -26,7 +27,7 @@
 extern const uint8_t fastix_image_devd_start[], fastix_image_devd_end[];
 
 #define DEVD_STACK_PAGES (FASTIX_DEVD_STACK_SIZE / FASTIX_PAGE_SIZE)
-#define DEVD_MAX_PTS     16
+#define DEVD_MAX_PTS     24
 
 static struct kobj devd_vspace;
 static struct kobj devd_cnode;
@@ -222,6 +223,21 @@ int devboot_start(const seL4_BootInfo *bi)
         }
     }
 
+    /* Map shared read-only initramfs.cpio frames into devd at DEVD_VADDR_INITRAMFS
+     * (using a cap copy per frame so the same frames are also mapped into vfsd). */
+    size_t ir_pages = images_initramfs_pages();
+    for (size_t i = 0; i < ir_pages; i++) {
+        seL4_CPtr copy = seL4_CapNull;
+        if ((err = kobj_slot_get(&copy)) != 0 ||
+            (err = kobj_sel4_err(seL4_CNode_Copy(cspace_root(), copy, seL4_WordBits, cspace_root(),
+                                                 images_initramfs_frame(i)->cap, seL4_WordBits,
+                                                 seL4_CanRead))) != 0 ||
+            (err = map_into_devd(copy, DEVD_VADDR_INITRAMFS + (uint64_t)i * FASTIX_PAGE_SIZE, false,
+                                 false)) != 0) {
+            return err;
+        }
+    }
+
     /* Map devd stack. */
     for (size_t i = 0; i < DEVD_STACK_PAGES; i++) {
         struct frame *sf = NULL;
@@ -258,6 +274,8 @@ int devboot_start(const seL4_BootInfo *bi)
     dbi.ram_ut_bits = FASTIX_DEVD_RAM_UT_BITS;
     dbi.dtb_vaddr = DEVD_VADDR_DTB;
     dbi.dtb_size = dtb_size;
+    dbi.initramfs_vaddr = DEVD_VADDR_INITRAMFS;
+    dbi.initramfs_size = (uint32_t)images_initramfs_size();
 
     seL4_Word ut_count = bi->untyped.end - bi->untyped.start;
     for (seL4_Word i = 0; i < ut_count; i++) {

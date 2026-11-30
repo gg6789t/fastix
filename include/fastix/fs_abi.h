@@ -52,6 +52,7 @@
 #define FASTIX_S_IFIFO  0010000u
 #define FASTIX_S_IFCHR  0020000u
 #define FASTIX_S_IFDIR  0040000u
+#define FASTIX_S_IFBLK  0060000u
 #define FASTIX_S_IFREG  0100000u
 #define FASTIX_S_IFLNK  0120000u
 #define FASTIX_S_ISUID  04000u
@@ -62,9 +63,17 @@
 /* getdents64 d_type */
 #define FASTIX_DT_UNKNOWN 0
 #define FASTIX_DT_FIFO    1
+#define FASTIX_DT_CHR     2
 #define FASTIX_DT_DIR     4
+#define FASTIX_DT_BLK     6
 #define FASTIX_DT_REG     8
 #define FASTIX_DT_LNK     10
+
+static inline uint64_t fastix_makedev(uint32_t maj, uint32_t min)
+{
+    return (((uint64_t)(maj & 0xFFFu) << 8) | (uint64_t)(min & 0xFFu)) |
+           (((uint64_t)(maj & ~0xFFFu) << 32) | ((uint64_t)(min & ~0xFFu) << 12));
+}
 
 struct fastix_stat {
     uint64_t st_dev;

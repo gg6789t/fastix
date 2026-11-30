@@ -81,6 +81,7 @@ void devd_unmap_scratch(seL4_CPtr frame);
 void devd_kobj_stats(uint64_t *free_bytes, uint64_t *slots_used);
 
 /* images.c */
+LIBOS_MUST_CHECK int drv_images_init(const void *initramfs, size_t size);
 const struct drv_image *drv_image_get(uint32_t kind);
 
 /* spawn.c */

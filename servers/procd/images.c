@@ -1,66 +1,87 @@
-/* images.c - table of program and script images embedded in procd (see images.h). */
+/* images.c - initramfs.cpio shared frames and boot image lookup (see images.h). */
+#include <fastix/config.h>
+#include <fastix/errno.h>
+#include <fastix/vfs_proto.h>
+#include <libos/cpio.h>
+
 #include "images.h"
 
-/* Symbols defined by the generated images.S. */
-extern const uint8_t fastix_image_vmtest_start[], fastix_image_vmtest_end[];
-extern const uint8_t fastix_image_hello_static_start[], fastix_image_hello_static_end[];
-extern const uint8_t fastix_image_hello_pie_start[], fastix_image_hello_pie_end[];
-extern const uint8_t fastix_image_exec_helper_start[], fastix_image_exec_helper_end[];
+extern const uint8_t fastix_image_initramfs_start[], fastix_image_initramfs_end[];
 
-/* Embedded #! test scripts (used by execve tests until vfsd exists in Phase 4). */
-static const uint8_t sh_basic[] = "#!  /bin/exec_helper   -flag1  \n# body\n";
-static const uint8_t sh_chain1[] = "#!/bin/sh_chain2\n";
-static const uint8_t sh_chain2[] = "#!/bin/sh_chain3\n";
-static const uint8_t sh_chain3[] = "#!/bin/sh_chain4\n";
-static const uint8_t sh_chain4[] = "#!/bin/exec_helper a4\n";
-static const uint8_t sh_too_deep[] = "#!/bin/sh_chain1\n";
-static const uint8_t sh_loop[] = "#!/bin/sh_loop\n";
-static const uint8_t sh_bad[] = "#!   \n";
-static const uint8_t not_elf[] = "this is not an ELF binary\n";
+#define MAX_INITRAMFS_PAGES (FASTIX_VFSD_INITRAMFS_MAX / FASTIX_PAGE_SIZE)
 
-#define SCRIPT_IMG(path, buf) { path, (buf), (buf) + sizeof(buf) - 1 }
+static struct frame *initramfs_frames[MAX_INITRAMFS_PAGES];
+static size_t initramfs_n_pages;
+static size_t initramfs_bytes;
 
-static const struct image images[] = {
-    { "vmtest", fastix_image_vmtest_start, fastix_image_vmtest_end },
-    { "hello_static", fastix_image_hello_static_start, fastix_image_hello_static_end },
-    { "hello_pie", fastix_image_hello_pie_start, fastix_image_hello_pie_end },
-    { "/bin/exec_helper", fastix_image_exec_helper_start, fastix_image_exec_helper_end },
-    { "/bin/hello_static", fastix_image_hello_static_start, fastix_image_hello_static_end },
-    { "/bin/hello_pie", fastix_image_hello_pie_start, fastix_image_hello_pie_end },
-    SCRIPT_IMG("/bin/sh_basic", sh_basic),
-    SCRIPT_IMG("/bin/sh_chain1", sh_chain1),
-    SCRIPT_IMG("/bin/sh_chain2", sh_chain2),
-    SCRIPT_IMG("/bin/sh_chain3", sh_chain3),
-    SCRIPT_IMG("/bin/sh_chain4", sh_chain4),
-    SCRIPT_IMG("/bin/sh_too_deep", sh_too_deep),
-    SCRIPT_IMG("/bin/sh_loop", sh_loop),
-    SCRIPT_IMG("/bin/sh_bad", sh_bad),
-    SCRIPT_IMG("/bin/not_elf", not_elf),
+static const struct {
+    const char *name;
+    const char *path;
+} boot_image_specs[] = {
+    { "vmtest",       "/bin/vmtest" },
+    { "hello_static", "/bin/hello_static" },
+    { "hello_pie",    "/bin/hello_pie" },
 };
 
-static int str_eq(const char *a, const char *b)
+static struct image boot_images[sizeof(boot_image_specs) / sizeof(boot_image_specs[0])];
+
+int images_init(void)
 {
-    while (*a != '\0' && *a == *b) {
-        a++;
-        b++;
+    initramfs_bytes = (size_t)(fastix_image_initramfs_end - fastix_image_initramfs_start);
+    if (initramfs_bytes == 0 || initramfs_bytes > FASTIX_VFSD_INITRAMFS_MAX) {
+        return -FASTIX_EINVAL;
     }
-    return *a == *b;
+    initramfs_n_pages = (initramfs_bytes + FASTIX_PAGE_SIZE - 1u) / FASTIX_PAGE_SIZE;
+    for (size_t i = 0; i < initramfs_n_pages; i++) {
+        int err = frame_new(&initramfs_frames[i]);
+        if (err != 0) {
+            return err;
+        }
+        size_t off = i * FASTIX_PAGE_SIZE;
+        size_t chunk = initramfs_bytes - off;
+        if (chunk > FASTIX_PAGE_SIZE) {
+            chunk = FASTIX_PAGE_SIZE;
+        }
+        err = frame_write(initramfs_frames[i], 0, fastix_image_initramfs_start + off, chunk, false);
+        if (err != 0) {
+            return err;
+        }
+    }
+    for (size_t i = 0; i < sizeof(boot_image_specs) / sizeof(boot_image_specs[0]); i++) {
+        struct cpio_entry e;
+        int err = cpio_find(fastix_image_initramfs_start, initramfs_bytes,
+                            boot_image_specs[i].path, &e);
+        if (err != 0) {
+            return err;
+        }
+        boot_images[i] = (struct image){
+            .name = boot_image_specs[i].name,
+            .start = e.data,
+            .end = e.data + e.size,
+        };
+    }
+    return 0;
+}
+
+size_t images_initramfs_size(void)
+{
+    return initramfs_bytes;
+}
+
+size_t images_initramfs_pages(void)
+{
+    return initramfs_n_pages;
+}
+
+struct frame *images_initramfs_frame(size_t page_idx)
+{
+    return page_idx < initramfs_n_pages ? initramfs_frames[page_idx] : NULL;
 }
 
 const struct image *image_get(uint64_t index)
 {
-    return index < sizeof(images) / sizeof(images[0]) ? &images[index] : NULL;
-}
-
-const struct image *image_find(const char *path)
-{
-    if (path == NULL || path[0] == '\0') {
+    if (index >= sizeof(boot_images) / sizeof(boot_images[0])) {
         return NULL;
     }
-    for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); i++) {
-        if (str_eq(images[i].name, path)) {
-            return &images[i];
-        }
-    }
-    return NULL;
+    return boot_images[index].start != NULL ? &boot_images[index] : NULL;
 }

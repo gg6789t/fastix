@@ -37,9 +37,10 @@ LIBOS_MUST_CHECK int take_reply(struct reply_obj **out);
 /* Gives back a Reply object from take_reply when parking failed. */
 void untake_reply(struct reply_obj *rep);
 
-/* server_vfs.c: calls that wait for vfsd (fork, posix_spawn, pipe2, eventfd2) and pipe I/O. */
+/* server_vfs.c: calls that wait for vfsd (fork, execve, posix_spawn, pipe2, eventfd2) and pipe I/O. */
 enum outcome park_for_vfs(struct call *c, int (*start)(struct call *c));
 int start_fork(struct call *c);
+int start_execve(struct call *c);
 int start_spawn(struct call *c);
 int start_pipe2(struct call *c);
 int start_eventfd2(struct call *c);

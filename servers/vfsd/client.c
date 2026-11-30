@@ -7,6 +7,7 @@
 #include <libos/mem.h>
 
 #include "client.h"
+#include "fsops.h"
 #include "vfsd.h"
 
 #define NOFILE    FASTIX_DEFAULT_NOFILE
@@ -55,6 +56,19 @@ struct client *client_from_badge(uint64_t badge)
     }
     struct client *c = &clients[slot];
     return (c->used && c->pid == fastix_badge_pid(badge)) ? c : NULL;
+}
+
+struct client *client_find_pid(uint32_t pid)
+{
+    if (pid == 0) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < FASTIX_VFS_MAX_CLIENTS; i++) {
+        if (clients[i].used && clients[i].pid == pid) {
+            return &clients[i];
+        }
+    }
+    return NULL;
 }
 
 static const struct fastix_procinfo *info_of(const struct client *c)
@@ -329,7 +343,7 @@ static int64_t install(struct client *c, const uint64_t a[4], int32_t *fd0, int3
 }
 
 int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a[4],
-                    int32_t *fd0, int32_t *fd1)
+                    uint64_t out_extra[4])
 {
     if (slot >= FASTIX_VFS_MAX_CLIENTS) {
         return -FASTIX_EINVAL;
@@ -351,8 +365,19 @@ int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a
         c->used = false;
         n_clients--;
         return 0;
-    case FASTIX_VFSW_INSTALL:
-        return install(c, a, fd0, fd1);
+    case FASTIX_VFSW_INSTALL: {
+        int32_t fd0 = -1, fd1 = -1;
+        int64_t r = install(c, a, &fd0, &fd1);
+        out_extra[0] = (uint64_t)(int64_t)fd0;
+        out_extra[1] = (uint64_t)(int64_t)fd1;
+        return r;
+    }
+    case FASTIX_VFSW_EXEC_LOAD: {
+        vfs_set_caller_pid(c->pid);
+        int64_t r = fs_exec_load(c, out_extra);
+        vfs_set_caller_pid(0);
+        return r;
+    }
     default:
         return -FASTIX_EINVAL;
     }

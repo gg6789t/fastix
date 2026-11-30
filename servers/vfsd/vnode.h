@@ -67,11 +67,13 @@ struct vnode {
     uint32_t nlink; /* names that point to it */
     uint32_t refs;  /* in-memory references (open files, cwds, walks, the mount root) */
     uint32_t uid, gid;
+    uint64_t rdev;  /* device id for S_IFCHR / S_IFBLK (fastix_makedev) */
     int64_t size;
     struct fastix_timespec atime, mtime, ctime;
     struct mount *mnt;     /* filesystem it belongs to */
     struct mount *covered; /* mount whose root is mounted on this directory, or NULL */
     const struct vnode_ops *ops;
+    bool transient;        /* dynamic vnode (procfs): free immediately when refs reaches 0 */
 };
 
 struct mount {
@@ -80,6 +82,7 @@ struct mount {
     struct vnode *root;       /* reference held while mounted */
     struct vnode *mountpoint; /* directory it covers (reference), NULL for "/" */
     struct mount *parent;
+    const char *fs_type;      /* "tmpfs", "devfs", "procfs", ... */
 };
 
 static inline bool vnode_is_dir(const struct vnode *v)
@@ -95,6 +98,16 @@ static inline bool vnode_is_lnk(const struct vnode *v)
 static inline bool vnode_is_reg(const struct vnode *v)
 {
     return (v->mode & FASTIX_S_IFMT) == FASTIX_S_IFREG;
+}
+
+static inline bool vnode_is_chr(const struct vnode *v)
+{
+    return (v->mode & FASTIX_S_IFMT) == FASTIX_S_IFCHR;
+}
+
+static inline bool vnode_is_blk(const struct vnode *v)
+{
+    return (v->mode & FASTIX_S_IFMT) == FASTIX_S_IFBLK;
 }
 
 void vnode_get(struct vnode *v);
@@ -123,6 +136,10 @@ LIBOS_MUST_CHECK int vfs_mount_root(struct vnode *root, struct mount **out);
 
 /* Mounts `root` on directory `on` (reference to `on` taken by the mount). */
 LIBOS_MUST_CHECK int vfs_mount(struct vnode *on, struct vnode *root);
+LIBOS_MUST_CHECK int vfs_mount_typed(struct vnode *on, struct vnode *root, const char *fs_type);
+
+/* Returns mount table entry `idx` (0..VFS_MAX_MOUNTS-1), or NULL if unused. */
+const struct mount *vfs_mount_at(uint32_t idx);
 
 /* Unmounts the filesystem whose root is `root` and frees it. The caller passes its own
  * reference to `root`; -EBUSY if anything else in that filesystem is still in use. */

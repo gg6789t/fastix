@@ -20,8 +20,47 @@ static uint32_t segment_prot(uint32_t flags)
            ((flags & ELF_PF_X) ? FASTIX_PROT_EXEC : 0);
 }
 
+static uint8_t seg_chunk[FASTIX_PAGE_SIZE]; /* single-threaded procd scratch for vmspace copy */
+
+struct vs_reader {
+    struct vmspace *vs;
+    uint64_t base;
+    size_t size;
+};
+
+static int read_from_vs(void *ctx, uint64_t off, void *dst, size_t len)
+{
+    const struct vs_reader *r = ctx;
+    if (off > r->size || len > r->size - off) {
+        return -FASTIX_ENOEXEC;
+    }
+    return vms_read(r->vs, r->base + off, dst, len);
+}
+
+static int copy_segment_data(struct vmspace *dst_vs, uint64_t dst_addr, const struct load_args *a,
+                             uint64_t file_off, size_t len)
+{
+    if (a->elf != NULL) {
+        return vms_write(dst_vs, dst_addr, (const uint8_t *)a->elf + file_off, len);
+    }
+    size_t done = 0;
+    while (done < len) {
+        size_t n = len - done < sizeof(seg_chunk) ? len - done : sizeof(seg_chunk);
+        int err = vms_read(a->src_vs, a->src_base + file_off + done, seg_chunk, n);
+        if (err == 0) {
+            err = vms_write(dst_vs, dst_addr + done, seg_chunk, n);
+        }
+        if (err != 0) {
+            return err;
+        }
+        done += n;
+    }
+    return 0;
+}
+
 /* Maps every PT_LOAD segment and copies its file bytes; *brk = end of the highest segment. */
-static int load_segments(struct vmspace *vs, const struct elf_image *img, uint64_t *brk)
+static int load_segments(struct vmspace *vs, const struct load_args *a, const struct elf_image *img,
+                         uint64_t *brk)
 {
     *brk = 0;
     for (unsigned i = 0; i < img->phnum; i++) {
@@ -42,7 +81,7 @@ static int load_segments(struct vmspace *vs, const struct elf_image *img, uint64
         if (err != 0) {
             return err == -FASTIX_EEXIST ? -FASTIX_ENOEXEC : err; /* segments share a page */
         }
-        err = vms_write(vs, seg.vaddr, (const uint8_t *)img->data + seg.offset, seg.filesz);
+        err = copy_segment_data(vs, seg.vaddr, a, seg.offset, seg.filesz);
         if (err != 0) {
             return err;
         }
@@ -162,7 +201,7 @@ static int build_stack(struct vmspace *vs, const struct load_args *a, const stru
         { FASTIX_AT_BASE, 0 },                   { FASTIX_AT_FLAGS, 0 },
         { FASTIX_AT_ENTRY, img->entry },         { FASTIX_AT_UID, a->uid },
         { FASTIX_AT_EUID, a->euid },             { FASTIX_AT_GID, a->gid },
-        { FASTIX_AT_EGID, a->egid },             { FASTIX_AT_SECURE, 0 },
+        { FASTIX_AT_EGID, a->egid },             { FASTIX_AT_SECURE, a->secure },
         { FASTIX_AT_CLKTCK, FASTIX_CLK_TCK },    { FASTIX_AT_RANDOM, random_addr },
         { FASTIX_AT_EXECFN, argc > 0 ? str_base : 0 },
         { FASTIX_AT_SYSINFO_EHDR, a->vdso_ehdr },
@@ -179,9 +218,12 @@ static int build_stack(struct vmspace *vs, const struct load_args *a, const stru
 int loader_load(struct vmspace *vs, const struct load_args *a, uint64_t *entry, uint64_t *sp)
 {
     struct elf_image img;
+    struct vs_reader vr = { .vs = a->src_vs, .base = a->src_base, .size = a->elf_size };
     uint64_t brk;
 
-    int err = elf_open(&img, a->elf, a->elf_size, ARCH_ELF_MACHINE);
+    int err = a->elf != NULL
+                  ? elf_open(&img, a->elf, a->elf_size, ARCH_ELF_MACHINE)
+                  : elf_open_reader(&img, a->elf_size, ARCH_ELF_MACHINE, read_from_vs, &vr);
     if (err != 0) {
         return err;
     }
@@ -190,7 +232,7 @@ int loader_load(struct vmspace *vs, const struct load_args *a, uint64_t *entry, 
     } else {
         err = elf_set_load(&img, FASTIX_PIE_BASE, FASTIX_PIE_BASE, FASTIX_MMAP_BASE);
     }
-    if (err != 0 || (err = load_segments(vs, &img, &brk)) != 0) {
+    if (err != 0 || (err = load_segments(vs, a, &img, &brk)) != 0) {
         return err;
     }
     vs->brk_start = brk;

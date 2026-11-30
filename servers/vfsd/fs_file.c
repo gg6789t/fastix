@@ -79,7 +79,7 @@ int64_t fs_write(struct client *c, const uint64_t a[6], uint32_t *owner)
         *owner = o->owner;
         return -FASTIX_ESTALEFD;
     }
-    if (o->flags & FASTIX_O_APPEND) {
+    if ((o->flags & FASTIX_O_APPEND) && vnode_is_reg(o->v)) {
         o->pos = (uint64_t)o->v->size; /* atomic: vfsd handles one call at a time */
     }
     int64_t n = do_write(o, o->v, c->slot, a[1], a[2], o->pos);
@@ -118,6 +118,10 @@ int64_t fs_lseek(struct client *c, const uint64_t a[6])
     struct vnode *v = fd_vnode(c, (int64_t)a[0], &o, &err);
     if (v == NULL) {
         return err;
+    }
+    if (vnode_is_chr(v)) {
+        o->pos = 0;
+        return 0;
     }
     int64_t off = (int64_t)a[1], base;
     switch (a[2]) {

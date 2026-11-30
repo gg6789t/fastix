@@ -896,6 +896,8 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
 
 - *Implementation note (2026-11-19, Phase 4C):* `vfsd` runs as a `procd`-managed system process, reaches client memory only through each process's I/O window, and exports a one-word-per-FD table that `procd` reads instead of per-server mirrors; `procd` hands it work through a pulled queue instead of a shared ring (`docs/adr/0003-vfsd-core.md`). `tmpfs` moved from 4D into 4C as the root filesystem.
 
+- *Implementation note (2026-11-30, Phase 4D):* One deterministic `initramfs.cpio` (built by `tools/mkinitramfs.py`) holds user programs, scripts, and driver ELFs; `procd` maps it read-only into both `devd` (so Rank 20 `devd` loads `/lib/drivers/*` without calling Rank 30 `vfsd`) and `vfsd` (which unpacks it into root `tmpfs` and mounts `devfs` and `procfs`). `execve`/`posix_spawn_fast` load executables from `vfsd` asynchronously via `FASTIX_VFSW_EXEC_LOAD` (`docs/adr/0004-initramfs-and-exec.md`).
+
 ### Phase 5: Full `musl libc` Port (Static) & `fastix-cc` Sysroot
 - **Objectives:** Any portable C17/POSIX program compiles with `fastix-cc` and runs on Fastix.
 - **Deliverables:**

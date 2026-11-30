@@ -2,10 +2,13 @@
 
 The seL4 root task and process executive (AGENTS.md 6.3 B).
 
-**Current (Phase 4C):** procd boots, switches to its own two-level CSpace, spawns isolated `devd`
-(handing over the runtime DTB, Device Untypeds, `IRQControl`, and a 4 MB RAM untyped), starts PID 1
-from an embedded image, starts `vfsd` as a system process (PID 2), and serves process lifecycle, VM, signals, timers, threads, futex, pipes,
-eventfd, and downward Rank 20 → Rank 10 server control calls in a single-threaded event loop.
+**Current (Phase 4D):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
+into shared read-only frames, spawns isolated `devd` (handing over the runtime DTB, Device
+Untypeds, `IRQControl`, a 4 MB RAM untyped, and the shared initramfs mapping), starts PID 1 from
+`/bin/vmtest` in `initramfs.cpio`, starts `vfsd` as a system process (PID 2) with the same
+initramfs mapping, and serves process lifecycle, VM, signals, timers, threads, futex, pipes,
+eventfd, file-backed `execve`/`posix_spawn_fast`, and downward Rank 20/30 → Rank 10 server control
+calls in a single-threaded event loop.
 
 - **IPC operations:**
   - Process & thread: `exit` (thread), `exit_group`, `fork`, `vfork`, `posix_spawn_fast`, `execve`
@@ -26,7 +29,9 @@ eventfd, and downward Rank 20 → Rank 10 server control calls in a single-threa
     (updates VDSO `realtime_offset_ns` under seqlock), `FASTIX_SRV_REGISTER_DRV` (stores driver
     `service_ep` caps registered by `devd`).
   - From `vfsd` (`FASTIX_SRVID_VFSD`, rank 30 → 10): `FASTIX_SRV_VFS_WORK` (pull the next work
-    item: NEW, EXEC, EXIT, INSTALL), `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`.
+    item: `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`), `FASTIX_SRV_OBJ_RELEASE`,
+    `FASTIX_SRV_OBJ_SETFL`, `FASTIX_SRV_INITRAMFS_INFO`, `FASTIX_SRV_GET_DRV_EP`, and `procfs`
+    queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
   - With `FASTIX_TEST_HOOKS`: test labels in `fastix/abi.h` (ping, stats, vm stats, last kill, ipc
     count, spawn, get driver endpoint).
 - **Faults:** VM faults resolve demand-zero, COW, sole-owner upgrade, and shared pages; unhandled

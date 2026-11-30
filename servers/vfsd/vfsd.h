@@ -27,7 +27,16 @@ int ustr(uint32_t slot, uint64_t uaddr, char *dst, size_t cap);
 /* Synchronous downward call to procd's server-control endpoint; returns MR0. */
 int64_t procd_call(uint64_t label, unsigned n, const uint64_t *mr);
 
-/* Fetches and runs every queued procd work item (NEW, EXEC, EXIT, INSTALL). */
+/* Fetches and runs every queued procd work item (NEW, EXEC, EXIT, INSTALL, EXEC_LOAD). */
 void work_drain(void);
+
+/* PID of the client currently being served (used by /proc/self). */
+uint32_t vfs_caller_pid(void);
+void vfs_set_caller_pid(uint32_t pid);
+
+/* Builds the absolute path of directory `dir` backwards at the end of buf (cap bytes).
+ * Returns pointer to the NUL-terminated string inside buf (and sets *len), or NULL. */
+struct vnode;
+char *vfs_dir_path(struct vnode *dir, char *buf, size_t cap, size_t *len);
 
 #endif /* VFSD_VFSD_H */

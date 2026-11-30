@@ -39,7 +39,8 @@ enum park_kind {
     PARK_EFD_WRITE,
     PARK_WAITID,  /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
     PARK_SIGWAIT, /* rt_sigtimedwait */
-    PARK_VFS,     /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2) */
+    PARK_VFS,     /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load) */
+    PARK_EXEC_WAIT, /* waits for the active vfsd exec_load slot to become free */
 };
 
 struct futex_key {
@@ -96,6 +97,11 @@ struct thread {
 
     /* Parked pipe2 waiting for vfsd to install its FDs: where to store them. */
     uint64_t vfs_fds_u;
+
+    /* Parked execve / posix_spawn waiting for the active exec_load slot. */
+    struct list_node exec_link;
+    uint64_t exec_arg[3];
+    bool exec_is_spawn;
 
     /* Parked pipe/eventfd I/O waiter state (Step 3D). */
     struct list_node io_link;
@@ -154,6 +160,12 @@ struct proc {
 
     /* Non-zero while this child was created by vfork() and still shares parent's vs. */
     uint32_t vfork_parent_pid;
+
+    /* Metadata exposed via /proc/<pid>/{comm,stat,status,exe,cmdline}. */
+    char comm[32];
+    char exe[256];
+    char cmdline[256];
+    uint16_t cmdline_len;
 
     uint64_t ipc_count;    /* calls received from this process (tests) */
 };
@@ -248,6 +260,13 @@ int proc_setegid(struct proc *p, uint32_t egid);
 int proc_setregid(struct proc *p, uint32_t rgid, uint32_t egid);
 int proc_setresgid(struct proc *p, uint32_t rgid, uint32_t egid, uint32_t sgid);
 uint32_t proc_umask(struct proc *p, uint32_t mask);
+
+/* Updates comm, exe, and cmdline metadata on `p` (used by proc_spawn/execve/posix_spawn). */
+void proc_set_exec_meta(struct proc *p, const char *exe_path, const char *const *argv);
+
+/* Total RAM reported by seL4 BootInfo (for /proc/meminfo). */
+void proc_set_total_ram(uint64_t bytes);
+uint64_t proc_total_ram(void);
 
 /* Processes in the table (live + zombie). */
 uint64_t proc_count(void);

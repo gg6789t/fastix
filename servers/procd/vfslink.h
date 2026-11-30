@@ -36,6 +36,12 @@ LIBOS_MUST_CHECK int vfslink_new(struct proc *p, struct proc *parent, struct thr
 /* Asks vfsd to close p's close-on-exec FDs; p's main thread starts afterwards. */
 LIBOS_MUST_CHECK int vfslink_exec(struct proc *p);
 
+/* Asks vfsd to resolve and read `path` into FASTIX_VFSD_EXEC_BASE for `caller`. */
+LIBOS_MUST_CHECK int vfslink_exec_load(struct thread *caller, const char *path);
+
+/* Unmaps and frees the shared exec buffer from vfsd (idempotent). */
+void vfslink_exec_release(void);
+
 /* Points vfsd's view of p's I/O windows at p->iowin (a vfork child that called execve). */
 LIBOS_MUST_CHECK int vfslink_set_window(struct proc *p);
 

@@ -28,6 +28,7 @@ int64_t fs_fchmodat(struct client *c, const uint64_t a[6]);
 int64_t fs_newfstatat(struct client *c, const uint64_t a[6]);
 int64_t fs_mount(struct client *c, const uint64_t a[6]);
 int64_t fs_umount2(struct client *c, const uint64_t a[6]);
+int64_t fs_exec_load(struct client *c, uint64_t out_extra[4]);
 
 /* fs_file.c; *owner is set when the FD belongs to another server (-FASTIX_ESTALEFD). */
 int64_t fs_read(struct client *c, const uint64_t a[6], uint32_t *owner);

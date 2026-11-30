@@ -20,8 +20,13 @@
 #define ELF_ET_EXEC 2  /* fixed-address executable */
 #define ELF_ET_DYN  3  /* position-independent executable (static PIE) */
 
+/* Optional reader callback when ELF bytes are not in a flat buffer. Returns 0 or -errno. */
+typedef int (*elf_read_fn)(void *ctx, uint64_t off, void *dst, size_t len);
+
 struct elf_image {
     const uint8_t *data;
+    elf_read_fn read;
+    void *read_ctx;
     size_t size;
     uint16_t type;   /* ELF_ET_EXEC or ELF_ET_DYN */
     uint64_t entry;  /* with bias applied, after elf_set_load */
@@ -46,6 +51,10 @@ struct elf_segment {
  */
 LIBOS_MUST_CHECK int elf_open(struct elf_image *img, const void *data, size_t size,
                               uint16_t machine);
+
+/* Same as elf_open(), reading ELF header and phdrs through `read(ctx, off, dst, len)`. */
+LIBOS_MUST_CHECK int elf_open_reader(struct elf_image *img, size_t size, uint16_t machine,
+                                     elf_read_fn read, void *ctx);
 
 /*
  * Sets where the image loads: every address gets `bias` added (must be 0 for

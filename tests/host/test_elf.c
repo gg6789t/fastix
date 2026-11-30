@@ -179,11 +179,36 @@ static void test_fuzz(void)
     }
 }
 
+static int buf_reader(void *ctx, uint64_t off, void *dst, size_t len)
+{
+    const uint8_t *base = ctx;
+    if (off > IMG_SIZE || len > IMG_SIZE - off) {
+        return -FASTIX_EFAULT;
+    }
+    memcpy(dst, base + off, len);
+    return 0;
+}
+
+static void test_reader_open(void)
+{
+    struct elf_image img;
+    struct elf_segment seg;
+    EXPECT(elf_open_reader(&img, sizeof(good), MACHINE, NULL, NULL) == -FASTIX_EINVAL,
+           "null reader rejected");
+    EXPECT(elf_open_reader(&img, sizeof(good), MACHINE, buf_reader, good) == 0,
+           "reader open succeeds");
+    EXPECT(elf_set_load(&img, 0, LO, HI) == 0 && img.entry == LO + 0x100, "reader entry");
+    EXPECT(elf_segment(&img, 0, &seg) == 1 && seg.vaddr == LO + 0x100 && seg.filesz == 0x40,
+           "reader segment 0");
+    EXPECT(elf_segment(&img, 1, &seg) == 0, "reader segment 1 skipped");
+}
+
 int main(void)
 {
     build_good();
     test_good_image();
     test_pie_image();
+    test_reader_open();
     test_bad_images();
     test_fuzz();
     if (failures != 0) {
