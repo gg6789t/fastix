@@ -20,8 +20,10 @@ the hard rules); this file is the style guide (how it is written). If they disag
    test or the code is wrong, and print the real values to prove it. Never "fix" a test just to make it pass.
 5. **Prove the test can fail:** after a new test passes, plant a real bug in a copy of the code (or
    temporarily in the tree, then restore it) and confirm the test catches it.
-6. **Clean check before reporting:** `rm -rf build build-host`, then `tools/build.sh`,
-   `tools/test_host.sh`, and `python3 tests/run_qemu_tests.py`. Count the warnings; Fastix code must have zero.
+6. **Clean check before reporting:** run `tools/check.sh` (clean build, zero warnings, rule checks,
+   size budgets, host tests, QEMU tests). The task is not done until it prints `ALL CHECKS PASSED`.
+   `tools/check.sh --quick` runs only the rule checks. Exceptions in `tools/rules_allow.txt` need the
+   owner's approval.
 7. **Update `PROGRESS.md`** (format in `AGENTS.md` rule 10) and any affected `README.md` / ADR.
 8. **Report** (Section 7). **Commit only when the owner says so** (Section 6).
 

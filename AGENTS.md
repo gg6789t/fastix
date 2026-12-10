@@ -4,6 +4,28 @@
 
 ---
 
+## 0. Quick Rules (Read First, Every Task)
+
+These are the rules that matter most. The rest of this file is the detailed reference.
+
+1. **Start:** read `PROGRESS.md`, then the sections of this file and `FORMAT.md` for the code you will touch.
+2. **Finish:** a task is done ONLY when `tools/check.sh` prints `ALL CHECKS PASSED`. Use `tools/check.sh --quick` (rules only) while working.
+3. **Never** edit `third_party/`, add entries to `tools/rules_allow.txt`, change a size budget, or weaken/delete a test to make a check pass. If you believe one of these is needed, stop and ask the owner.
+4. **One source of truth:** every shared number, slot, address, size and errno lives once in `include/fastix/`. No copies.
+5. **Warnings are errors:** zero warnings in Fastix code.
+6. **Simple code:** functions <= 50 lines, files <= 800 lines, each file starts with a comment saying its job. Simplest correct version first; optimize only with a `bench/` measurement.
+7. **Errors:** return `0`/positive on success and `-FASTIX_E*` on failure; never ignore a result except on purpose with `(void)`.
+8. **Never trust user input:** check every user pointer, length and index; `EFAULT`/`EINVAL`, never a server crash.
+9. **Zero leaks:** every object a process or thread gets is freed when it ends; tests check this.
+10. **IPC direction:** synchronous `seL4_Call` only goes downward in rank (Section 14.5). `procd` never calls another server.
+11. **Code placement:** CPU-specific code only in `arch/`; nothing in `userland/` includes seL4.
+12. **Tests:** every change gets a test, and every new test is proven to fail on a planted bug.
+13. **Update `PROGRESS.md`** in the same change as the code.
+14. **Report honestly:** end with VERIFIED (exact commands + numbers), NOT VERIFIED, KNOWN ISSUES. Never say "works" without evidence. Explain in short, plain words.
+15. **Commit or push only when the owner asks.**
+
+---
+
 ## 1. Goal, Vision & Hard Engineering Requirements
 
 ### 1.1 Goal Statement
@@ -1054,9 +1076,5 @@ Rank 00: seL4 Microkernel
 
 ---
 
-## 15. Immediate Next Step (Ready for Phase 0)
-No source code has been written yet. When the user approves this plan and gives the go-ahead to begin implementation, execute **Phase 0** first:
-0. Create `PROGRESS.md` (Section 2, rule 10) with Phase 0 as the current phase and its exit criteria as the checklist.
-1. Verify/install missing host cross-linkers (`lld` / `aarch64-elf` toolchain) and Python seL4 build venv.
-2. Initialize the repository layout, pin upstream `seL4` and `seL4_tools`, and create the single-source-of-truth headers in `include/fastix/`.
-3. Build and boot unmodified seL4 (AArch64 MCS, `qemu-arm-virt`) to serial output inside `tests/run_qemu_tests.py` and verify clean automated pass.
+## 15. Where to Start
+Project status is kept ONLY in `PROGRESS.md` (current phase, checklist, next tasks); start there.
