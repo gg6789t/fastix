@@ -126,8 +126,8 @@ out_nodes:
     return err;
 }
 
-void ut_buddy_init(struct ut_buddy *ub, struct ut_block *nodes, size_t n,
-                   struct slot_alloc *slots, struct ut_backend be)
+void ut_buddy_init(struct ut_buddy *ub, struct ut_block *nodes, size_t n, struct slot_alloc *slots,
+                   struct ut_backend be)
 {
     for (int i = 0; i <= UT_MAX_BITS; i++) {
         list_init(&ub->free_list[i]);

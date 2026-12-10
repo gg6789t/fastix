@@ -13,7 +13,7 @@ These are the rules that matter most. The rest of this file is the detailed refe
 3. **Never** edit `third_party/`, add entries to `tools/rules_allow.txt`, change a size budget, or weaken/delete a test to make a check pass. If you believe one of these is needed, stop and ask the owner.
 4. **One source of truth:** every shared number, slot, address, size and errno lives once in `include/fastix/`. No copies.
 5. **Warnings are errors:** zero warnings in Fastix code.
-6. **Simple code:** functions <= 50 lines, files <= 800 lines, each file starts with a comment saying its job. Simplest correct version first; optimize only with a `bench/` measurement.
+6. **Simple code:** functions <= 50 lines, files <= 800 lines, each file starts with a comment saying its job, layout by `.clang-format` (run `tools/format.sh`). Simplest correct version first; optimize only with a `bench/` measurement.
 7. **Errors:** return `0`/positive on success and `-FASTIX_E*` on failure; never ignore a result except on purpose with `(void)`.
 8. **Never trust user input:** check every user pointer, length and index; `EFAULT`/`EINVAL`, never a server crash.
 9. **Zero leaks:** every object a process or thread gets is freed when it ends; tests check this.

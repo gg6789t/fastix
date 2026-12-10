@@ -9,11 +9,11 @@
 
 #include <sel4/sel4.h>
 
-#define ARCH_ELF_MACHINE          183  /* EM_AARCH64 */
-#define ARCH_PT_LEVELS            3    /* page-table levels below the VSpace root */
-#define ARCH_FRAME_OBJECT         seL4_ARM_SmallPageObject
-#define ARCH_PAGE_TABLE_OBJECT    seL4_ARM_PageTableObject
-#define ARCH_VSPACE_OBJECT        seL4_ARM_VSpaceObject
+#define ARCH_ELF_MACHINE       183 /* EM_AARCH64 */
+#define ARCH_PT_LEVELS         3   /* page-table levels below the VSpace root */
+#define ARCH_FRAME_OBJECT      seL4_ARM_SmallPageObject
+#define ARCH_PAGE_TABLE_OBJECT seL4_ARM_PageTableObject
+#define ARCH_VSPACE_OBJECT     seL4_ARM_VSpaceObject
 
 static inline seL4_Error arch_map_page(seL4_CPtr frame, seL4_CPtr vspace, seL4_Word vaddr,
                                        bool writable, bool exec)
@@ -23,8 +23,7 @@ static inline seL4_Error arch_map_page(seL4_CPtr frame, seL4_CPtr vspace, seL4_W
     if (!exec) {
         attr = (seL4_ARM_VMAttributes)(attr | seL4_ARM_ExecuteNever);
     }
-    return seL4_ARM_Page_Map(frame, vspace, vaddr, writable ? seL4_ReadWrite : seL4_CanRead,
-                             attr);
+    return seL4_ARM_Page_Map(frame, vspace, vaddr, writable ? seL4_ReadWrite : seL4_CanRead, attr);
 }
 
 /* Uncached, execute-never device mapping (DEVICE_nGnRnE on AArch64). */

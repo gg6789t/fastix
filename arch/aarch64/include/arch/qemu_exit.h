@@ -8,8 +8,8 @@
 
 #include <stdint.h>
 
-#define SEMIHOST_SYS_EXIT          0x18
-#define SEMIHOST_ADP_APP_EXIT      0x20026  /* ADP_Stopped_ApplicationExit */
+#define SEMIHOST_SYS_EXIT     0x18
+#define SEMIHOST_ADP_APP_EXIT 0x20026 /* ADP_Stopped_ApplicationExit */
 
 static inline void arch_qemu_exit(int code)
 {

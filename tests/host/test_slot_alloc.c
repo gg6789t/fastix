@@ -16,13 +16,13 @@
 #define OPS       5000
 #define MAX_COUNT 300
 
-#define CHECK(cond) \
-    do { \
-        if (!(cond)) { \
-            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", \
-                    (unsigned long long)seed, op, #cond, __LINE__); \
-            exit(1); \
-        } \
+#define CHECK(cond)                                                                               \
+    do {                                                                                          \
+        if (!(cond)) {                                                                            \
+            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", (unsigned long long)seed, op, \
+                    #cond, __LINE__);                                                             \
+            exit(1);                                                                              \
+        }                                                                                         \
     } while (0)
 
 static void run_seed(uint64_t seed)

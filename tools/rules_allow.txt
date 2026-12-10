@@ -34,7 +34,6 @@ long-function libs/libdriver/virtio.c virtio_submit_sync  # existed before the c
 long-function libs/libos/cpio/cpio.c cpio_next  # existed before the check
 long-function servers/devd/kobj.c devd_mmio_frame  # existed before the check
 long-function servers/devd/main.c devd_main  # existed before the check
-long-function servers/devd/main.c probe_virtio  # existed before the check
 long-function servers/devd/spawn.c drv_build_and_run  # existed before the check
 long-function servers/devd/spawn.c load_drv_elf  # existed before the check
 long-function servers/procd/devboot.c devboot_start  # existed before the check

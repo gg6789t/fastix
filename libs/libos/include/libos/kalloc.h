@@ -28,7 +28,7 @@ typedef seL4_Error (*kalloc_retype_fn)(seL4_CPtr untyped, seL4_Word type, seL4_W
 struct kalloc {
     struct ut_buddy buddy;
     struct slot_alloc *slots;
-    seL4_CPtr root;          /* CNode used for revoke with depth seL4_WordBits */
+    seL4_CPtr root; /* CNode used for revoke with depth seL4_WordBits */
     kalloc_retype_fn retype;
 };
 

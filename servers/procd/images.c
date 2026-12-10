@@ -18,9 +18,9 @@ static const struct {
     const char *name;
     const char *path;
 } boot_image_specs[] = {
-    { "vmtest",       "/bin/vmtest" },
+    { "vmtest", "/bin/vmtest" },
     { "hello_static", "/bin/hello_static" },
-    { "hello_pie",    "/bin/hello_pie" },
+    { "hello_pie", "/bin/hello_pie" },
 };
 
 static struct image boot_images[sizeof(boot_image_specs) / sizeof(boot_image_specs[0])];
@@ -49,8 +49,8 @@ int images_init(void)
     }
     for (size_t i = 0; i < sizeof(boot_image_specs) / sizeof(boot_image_specs[0]); i++) {
         struct cpio_entry e;
-        int err = cpio_find(fastix_image_initramfs_start, initramfs_bytes,
-                            boot_image_specs[i].path, &e);
+        int err =
+            cpio_find(fastix_image_initramfs_start, initramfs_bytes, boot_image_specs[i].path, &e);
         if (err != 0) {
             return err;
         }

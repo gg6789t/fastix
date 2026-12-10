@@ -22,13 +22,13 @@
 
 static unsigned cur_seed, cur_op;
 
-#define CHECK(c)                                                                       \
-    do {                                                                               \
-        if (!(c)) {                                                                    \
-            fprintf(stderr, "test_cpio: seed %u op %u failed: %s (line %d)\n",         \
-                    cur_seed, cur_op, #c, __LINE__);                                   \
-            exit(1);                                                                   \
-        }                                                                              \
+#define CHECK(c)                                                                                 \
+    do {                                                                                         \
+        if (!(c)) {                                                                              \
+            fprintf(stderr, "test_cpio: seed %u op %u failed: %s (line %d)\n", cur_seed, cur_op, \
+                    #c, __LINE__);                                                               \
+            exit(1);                                                                             \
+        }                                                                                        \
     } while (0)
 
 /* ---- hosted shims for vfsd ---- */
@@ -83,8 +83,7 @@ static void add_entry(struct cpio_buf *b, const char *name, uint32_t mode, uint3
     size_t namesize = strlen(name) + 1u;
     CHECK(b->len + 110u + namesize + 4u + size + 4u <= ARCH_CAP);
     char hdr[111];
-    int n = snprintf(hdr, sizeof(hdr),
-                     "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+    int n = snprintf(hdr, sizeof(hdr), "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
                      ino, mode, uid, gid, nlink, 0u, size, 0u, 0u, 0u, 0u, (unsigned)namesize, 0u);
     CHECK(n == 110);
     memcpy(b->data + b->len, hdr, 110);

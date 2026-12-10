@@ -38,8 +38,7 @@ static unsigned slot_at(uint64_t index, unsigned level)
 
 static void shrink_root(struct radix_tree *t)
 {
-    while (t->height > 1 && t->root != NULL && t->root->count == 1 &&
-           t->root->slots[0] != NULL) {
+    while (t->height > 1 && t->root != NULL && t->root->count == 1 && t->root->slots[0] != NULL) {
         struct radix_node *old = t->root;
         t->root = old->slots[0];
         slab_free(t->node_cache, old);

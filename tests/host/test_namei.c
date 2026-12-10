@@ -22,20 +22,20 @@
 #define SEEDS 200
 #define STEPS 400
 #define DEPTH 100 /* more than the ".." a path can produce: 5 + 40 symlinks x 1 */
-#define CHECK(c)                                                                     \
-    do {                                                                             \
-        if (!(c)) {                                                                  \
-            fprintf(stderr, "seed %u step %u: check failed: %s (line %d)\n", seed,  \
-                    step, #c, __LINE__);                                             \
-            exit(1);                                                                 \
-        }                                                                            \
+#define CHECK(c)                                                                             \
+    do {                                                                                     \
+        if (!(c)) {                                                                          \
+            fprintf(stderr, "seed %u step %u: check failed: %s (line %d)\n", seed, step, #c, \
+                    __LINE__);                                                               \
+            exit(1);                                                                         \
+        }                                                                                    \
     } while (0)
 
 static unsigned seed, step;
 static uint64_t rng;
 static const struct cred root_cred = { 0, 0 };
-static struct vnode *top;    /* bottom of the DEPTH stack: relative walks start here */
-static struct vnode *fstop;  /* the seed's tmpfs root: ".." stops here */
+static struct vnode *top;   /* bottom of the DEPTH stack: relative walks start here */
+static struct vnode *fstop; /* the seed's tmpfs root: ".." stops here */
 static unsigned tag;
 
 /* ---- hosted shims for vfsd ---- */
@@ -105,12 +105,18 @@ static void rand_path(char *out, int dots, int slash)
 static int64_t host_err(int e)
 {
     switch (e) {
-    case ENOENT: return -FASTIX_ENOENT;
-    case ENOTDIR: return -FASTIX_ENOTDIR;
-    case ELOOP: return -FASTIX_ELOOP;
-    case ENAMETOOLONG: return -FASTIX_ENAMETOOLONG;
-    case EACCES: return -FASTIX_EACCES;
-    default: return -10000 - e;
+    case ENOENT:
+        return -FASTIX_ENOENT;
+    case ENOTDIR:
+        return -FASTIX_ENOTDIR;
+    case ELOOP:
+        return -FASTIX_ELOOP;
+    case ENAMETOOLONG:
+        return -FASTIX_ENAMETOOLONG;
+    case EACCES:
+        return -FASTIX_EACCES;
+    default:
+        return -10000 - e;
     }
 }
 
@@ -179,14 +185,16 @@ static void compare(const char *path, int follow)
     } else if (S_ISLNK(st.st_mode)) {
         char a[64] = { 0 }, b[64] = { 0 };
         size_t n = 0;
-        CHECK(readlink(path, a, sizeof(a) - 1) >= 0 && v->ops->readlink(v, b, sizeof(b) - 1, &n) == 0);
+        CHECK(readlink(path, a, sizeof(a) - 1) >= 0 &&
+              v->ops->readlink(v, b, sizeof(b) - 1, &n) == 0);
         CHECK(strcmp(a, b) == 0);
     } else {
         char a[6], b[6];
         host_dir_names(path, a);
         dir_names(v, b);
         if (strcmp(a, b) != 0) {
-            fprintf(stderr, "seed %u step %u: \"%s\" lists host %s vfsd %s\n", seed, step, path, a, b);
+            fprintf(stderr, "seed %u step %u: \"%s\" lists host %s vfsd %s\n", seed, step, path, a,
+                    b);
             exit(1);
         }
     }
@@ -238,18 +246,24 @@ static void mutate(void)
     struct vnode *d, *out = NULL;
     switch (op) {
     case 0: /* mkdir */
-        if (mkdir(path, 0755) != 0) return;
+        if (mkdir(path, 0755) != 0) {
+            return;
+        }
         d = vdir(dir, &w);
-        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFDIR | 0755, &root_cred, NULL, 0, &out) == 0);
+        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFDIR | 0755, &root_cred, NULL, 0,
+                                  &out) == 0);
         break;
     case 1: { /* new file with a unique content tag */
         int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
-        if (fd < 0) return;
+        if (fd < 0) {
+            return;
+        }
         char t[16];
         int n = snprintf(t, sizeof(t), "f%u", ++tag);
         CHECK(write(fd, t, (size_t)n) == n && close(fd) == 0);
         d = vdir(dir, &w);
-        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFREG | 0644, &root_cred, NULL, 0, &out) == 0);
+        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFREG | 0644, &root_cred, NULL, 0,
+                                  &out) == 0);
         CHECK(out->ops->write(out, 0, t, (size_t)n) == n);
         break;
     }
@@ -258,24 +272,33 @@ static void mutate(void)
         if (rnd(3) == 0) {
             snprintf(target, sizeof(target), "../%s", any_name());
         }
-        if (symlink(target, path) != 0) return;
+        if (symlink(target, path) != 0) {
+            return;
+        }
         d = vdir(dir, &w);
-        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFLNK | 0777, &root_cred, target, strlen(target), &out) == 0);
+        CHECK(d && d->ops->create(d, name, strlen(name), FASTIX_S_IFLNK | 0777, &root_cred, target,
+                                  strlen(target), &out) == 0);
         break;
     case 3: /* unlink a non-directory, or rmdir an empty directory */
         ok = is_dir ? rmdir(path) == 0 : unlink(path) == 0;
-        if (!ok) return;
+        if (!ok) {
+            return;
+        }
         d = vdir(dir, &w);
         CHECK(d && d->ops->unlink(d, name, strlen(name)) == 0);
         break;
     case 4: { /* rename */
         rand_path(dir2, 1, 0);
-        if (rnd(2) == 0) dir2[0] = '\0';
+        if (rnd(2) == 0) {
+            dir2[0] = '\0';
+        }
         const char *name2 = any_name();
         join(path2, dir2, name2);
         struct stat st2;
         int same = lstat(path, &st) == 0 && lstat(path2, &st2) == 0 && st.st_ino == st2.st_ino;
-        if (rename(path, path2) != 0 || same) return; /* links of one file: POSIX no-op */
+        if (rename(path, path2) != 0 || same) {
+            return; /* links of one file: POSIX no-op */
+        }
         d = vdir(dir, &w);
         struct vnode *d2 = vdir(dir2, &w2);
         CHECK(d && d2 && d->ops->rename(d, name, strlen(name), d2, name2, strlen(name2)) == 0);
@@ -285,7 +308,9 @@ static void mutate(void)
     default: { /* hard link to a regular file */
         rand_path(dir2, 1, 0);
         join(path2, dir2, any_name());
-        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || link(path, path2) != 0) return;
+        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || link(path, path2) != 0) {
+            return;
+        }
         const char *slash = strrchr(path2, '/');
         char d2path[256] = "";
         const char *name2 = path2;

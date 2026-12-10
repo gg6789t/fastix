@@ -17,13 +17,13 @@
 #include <fastix/vspace.h>
 
 /* Who owns the object behind an FD. */
-#define FASTIX_OWNER_NONE   0u
-#define FASTIX_OWNER_VFSD   1u
-#define FASTIX_OWNER_PROCD  2u
+#define FASTIX_OWNER_NONE  0u
+#define FASTIX_OWNER_VFSD  1u
+#define FASTIX_OWNER_PROCD 2u
 
 /* Kinds of procd objects (work item flags). */
-#define FASTIX_OBJ_PIPE     1u
-#define FASTIX_OBJ_EVENTFD  2u
+#define FASTIX_OBJ_PIPE    1u
+#define FASTIX_OBJ_EVENTFD 2u
 
 /* Exported FD table: one 32-bit word per FD (owner << 28 | object index; 0 = closed),
  * written by vfsd with single atomic stores and mapped read-only in procd. */
@@ -38,18 +38,23 @@ static inline uint32_t fastix_fdexp_obj(uint32_t owner, uint32_t index)
 }
 
 /* vfsd -> procd server calls (FASTIX_BADGE_SERVER, srvid FASTIX_SRVID_VFSD; rank 30 -> 10). */
-#define FASTIX_SRV_VFS_WORK       0xE10 /* MR0 token done (0 = none), MR1 result, MR2..MR5 extra
+#define FASTIX_SRV_VFS_WORK \
+    0xE10                               /* MR0 token done (0 = none), MR1 result, MR2..MR5 extra
                                          * -> MR0 next token (0 = queue empty), MR1.. item */
 #define FASTIX_SRV_OBJ_RELEASE    0xE11 /* MR0 object index: last OFD reference is gone */
 #define FASTIX_SRV_OBJ_SETFL      0xE12 /* MR0 object index, MR1 status flags (O_NONBLOCK) */
 #define FASTIX_SRV_INITRAMFS_INFO 0xE13 /* -> MR0 0, MR1 vaddr, MR2 size */
-#define FASTIX_SRV_SYS_INFO       0xE14 /* -> MR0 0, MR1 free_bytes, MR2 live_frames, MR3 nprocs, MR4 total_ram */
-#define FASTIX_SRV_PROC_NEXT      0xE15 /* MR0 after_pid -> MR0 0, MR1 next_pid (0 = none) */
-#define FASTIX_SRV_PROC_INFO      0xE16 /* MR0 pid -> MR0 0/-ENOENT, MR1 ppid|pgid<<32, MR2 sid|state<<32|threads<<40,
+#define FASTIX_SRV_SYS_INFO \
+    0xE14 /* -> MR0 0, MR1 free_bytes, MR2 live_frames, MR3 nprocs, MR4 total_ram */
+#define FASTIX_SRV_PROC_NEXT 0xE15 /* MR0 after_pid -> MR0 0, MR1 next_pid (0 = none) */
+#define FASTIX_SRV_PROC_INFO \
+    0xE16 /* MR0 pid -> MR0 0/-ENOENT, MR1 ppid|pgid<<32, MR2 sid|state<<32|threads<<40,
                                          *            MR3 uid|euid<<32, MR4 gid|egid<<32, MR5 vmas|pages<<32 */
-#define FASTIX_SRV_PROC_TEXT      0xE17 /* MR0 pid, MR1 kind (0=comm,1=exe,2=cmdline), MR2 off
+#define FASTIX_SRV_PROC_TEXT \
+    0xE17 /* MR0 pid, MR1 kind (0=comm,1=exe,2=cmdline), MR2 off
                                          * -> MR0 bytes (<=48) or -errno, MR1..MR6 payload */
-#define FASTIX_SRV_PROC_MAP       0xE18 /* MR0 pid, MR1 index -> MR0 1 (found) / 0 (end) / -errno,
+#define FASTIX_SRV_PROC_MAP \
+    0xE18 /* MR0 pid, MR1 index -> MR0 1 (found) / 0 (end) / -errno,
                                          *            MR1 start, MR2 end, MR3 prot|flags<<32 */
 
 /* FASTIX_SRV_PROC_TEXT kinds. */
@@ -63,17 +68,17 @@ static inline uint32_t fastix_fdexp_obj(uint32_t owner, uint32_t index)
  *              object kind in bits 28..31.
  *   EXEC_LOAD: path is in FASTIX_VFSD_EXEC_BASE; vfsd writes file bytes there and replies
  *              MR1=0, MR2=size, MR3=mode, MR4=uid, MR5=gid. */
-#define FASTIX_VFSW_NEW        1u /* new client; copy parent's FDs unless parent = NO_PARENT */
-#define FASTIX_VFSW_EXEC       2u /* close FD_CLOEXEC descriptors */
-#define FASTIX_VFSW_EXIT       3u /* close everything and forget the client */
-#define FASTIX_VFSW_INSTALL    4u /* allocate FDs for 1 or 2 procd objects -> fd0, fd1 */
-#define FASTIX_VFSW_EXEC_LOAD  5u /* resolve and read executable into FASTIX_VFSD_EXEC_BASE */
-#define FASTIX_VFS_NO_PARENT   0xFFFFFFFFu
-#define FASTIX_VFS_KIND_SHIFT  28
+#define FASTIX_VFSW_NEW       1u /* new client; copy parent's FDs unless parent = NO_PARENT */
+#define FASTIX_VFSW_EXEC      2u /* close FD_CLOEXEC descriptors */
+#define FASTIX_VFSW_EXIT      3u /* close everything and forget the client */
+#define FASTIX_VFSW_INSTALL   4u /* allocate FDs for 1 or 2 procd objects -> fd0, fd1 */
+#define FASTIX_VFSW_EXEC_LOAD 5u /* resolve and read executable into FASTIX_VFSD_EXEC_BASE */
+#define FASTIX_VFS_NO_PARENT  0xFFFFFFFFu
+#define FASTIX_VFS_KIND_SHIFT 28
 
 /* Test-only client call (debug/test builds): drains procd's work queue, then answers
  * MR1 clients, MR2 OFDs, MR3 tmpfs nodes, MR4 tmpfs data pages. */
-#define FASTIX_VFS_TEST_STATS  0xF20
+#define FASTIX_VFS_TEST_STATS 0xF20
 
 /* Client slots: one per live (or exiting) process known to vfsd. */
 #define FASTIX_VFS_MAX_CLIENTS FASTIX_MAX_PROCS
@@ -97,14 +102,17 @@ static inline uint64_t fastix_vfsd_client_addr(uint32_t slot, uint64_t off)
 }
 
 _Static_assert(FASTIX_VFSD_FDEXP_OFF + FASTIX_FDEXP_PAGES * FASTIX_PAGE_SIZE <=
-               FASTIX_VFSD_CLIENT_STRIDE, "vfsd client pages exceed the client stride");
+                   FASTIX_VFSD_CLIENT_STRIDE,
+               "vfsd client pages exceed the client stride");
 _Static_assert(FASTIX_VSPACE_USER_END <= FASTIX_VFSD_INITRAMFS_BASE,
                "vfsd initramfs overlaps normal process layout");
 _Static_assert(FASTIX_VFSD_INITRAMFS_BASE + FASTIX_VFSD_INITRAMFS_MAX <= FASTIX_VFSD_EXEC_BASE,
                "vfsd initramfs overlaps exec buffer");
 _Static_assert(FASTIX_VFSD_EXEC_BASE + FASTIX_VFSD_EXEC_MAX <= FASTIX_VFSD_CLIENT_BASE,
                "vfsd exec buffer overlaps client pages");
-_Static_assert(FASTIX_VFSD_CLIENT_BASE + (unsigned long long)FASTIX_VFS_MAX_CLIENTS *
-               FASTIX_VFSD_CLIENT_STRIDE <= 0x0000800000000000ULL, "vfsd client pages exceed 47-bit VA");
+_Static_assert(FASTIX_VFSD_CLIENT_BASE +
+                       (unsigned long long)FASTIX_VFS_MAX_CLIENTS * FASTIX_VFSD_CLIENT_STRIDE <=
+                   0x0000800000000000ULL,
+               "vfsd client pages exceed 47-bit VA");
 
 #endif /* FASTIX_VFS_PROTO_H */

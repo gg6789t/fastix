@@ -75,9 +75,9 @@ static int load_segments(struct vmspace *vs, const struct load_args *a, const st
         uint64_t start = seg.vaddr & ~PAGE_MASK;
         uint64_t end = (seg.vaddr + seg.memsz + PAGE_MASK) & ~PAGE_MASK; /* within [lo, hi) */
         uint64_t got;
-        int err = vms_mmap(vs, start, end - start, segment_prot(seg.flags),
-                           FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS | FASTIX_MAP_FIXED_NOREPLACE,
-                           &got);
+        int err =
+            vms_mmap(vs, start, end - start, segment_prot(seg.flags),
+                     FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS | FASTIX_MAP_FIXED_NOREPLACE, &got);
         if (err != 0) {
             return err == -FASTIX_EEXIST ? -FASTIX_ENOEXEC : err; /* segments share a page */
         }
@@ -196,13 +196,20 @@ static int build_stack(struct vmspace *vs, const struct load_args *a, const stru
     put_string_ptrs(&w, a->argv, &cursor);
     put_string_ptrs(&w, a->envp, &cursor);
     const uint64_t auxv[NUM_AUXV][2] = {
-        { FASTIX_AT_PHDR, elf_phdr_addr(img) },  { FASTIX_AT_PHENT, ELF64_PHDR_SIZE },
-        { FASTIX_AT_PHNUM, img->phnum },         { FASTIX_AT_PAGESZ, FASTIX_PAGE_SIZE },
-        { FASTIX_AT_BASE, 0 },                   { FASTIX_AT_FLAGS, 0 },
-        { FASTIX_AT_ENTRY, img->entry },         { FASTIX_AT_UID, a->uid },
-        { FASTIX_AT_EUID, a->euid },             { FASTIX_AT_GID, a->gid },
-        { FASTIX_AT_EGID, a->egid },             { FASTIX_AT_SECURE, a->secure },
-        { FASTIX_AT_CLKTCK, FASTIX_CLK_TCK },    { FASTIX_AT_RANDOM, random_addr },
+        { FASTIX_AT_PHDR, elf_phdr_addr(img) },
+        { FASTIX_AT_PHENT, ELF64_PHDR_SIZE },
+        { FASTIX_AT_PHNUM, img->phnum },
+        { FASTIX_AT_PAGESZ, FASTIX_PAGE_SIZE },
+        { FASTIX_AT_BASE, 0 },
+        { FASTIX_AT_FLAGS, 0 },
+        { FASTIX_AT_ENTRY, img->entry },
+        { FASTIX_AT_UID, a->uid },
+        { FASTIX_AT_EUID, a->euid },
+        { FASTIX_AT_GID, a->gid },
+        { FASTIX_AT_EGID, a->egid },
+        { FASTIX_AT_SECURE, a->secure },
+        { FASTIX_AT_CLKTCK, FASTIX_CLK_TCK },
+        { FASTIX_AT_RANDOM, random_addr },
         { FASTIX_AT_EXECFN, argc > 0 ? str_base : 0 },
         { FASTIX_AT_SYSINFO_EHDR, a->vdso_ehdr },
         { FASTIX_AT_NULL, 0 },

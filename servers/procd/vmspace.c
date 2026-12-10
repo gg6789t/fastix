@@ -215,8 +215,8 @@ static int page_add(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t
         slab_free(&page_cache, pg);
         return err;
     }
-    err = kobj_sel4_err(seL4_CNode_Copy(cspace_root(), pg->cap, seL4_WordBits,
-                                        cspace_root(), f->cap, seL4_WordBits, seL4_AllRights));
+    err = kobj_sel4_err(seL4_CNode_Copy(cspace_root(), pg->cap, seL4_WordBits, cspace_root(),
+                                        f->cap, seL4_WordBits, seL4_AllRights));
     if (err != 0) {
         kobj_slot_put(pg->cap);
         slab_free(&page_cache, pg);
@@ -291,8 +291,8 @@ static void pages_remove_range(struct vmspace *vs, uint64_t start, uint64_t end)
 
 /* ---- VMAs ---- */
 
-static int vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot,
-                   uint32_t flags, struct anon_shm *shm, uint64_t shm_off)
+static int vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot, uint32_t flags,
+                   struct anon_shm *shm, uint64_t shm_off)
 {
     struct vma *v = slab_alloc(&vma_cache);
 
@@ -649,7 +649,8 @@ int vms_clone(struct vmspace *dst, struct vmspace *src)
             bool changed;
             err = page_add(dst, p->start, pg->frame, v->prot, shared);
             if (err == 0 && !shared) {
-                err = page_apply(src, pg, v->prot, false, &changed); /* COW: parent goes read-only */
+                err =
+                    page_apply(src, pg, v->prot, false, &changed); /* COW: parent goes read-only */
             }
             if (err != 0) {
                 return err;
@@ -685,4 +686,3 @@ void vms_remove_special(struct vmspace *vs, uint64_t addr, uint64_t len)
     vmas_remove_range(vs, addr, addr + len);
     pages_remove_range(vs, addr, addr + len);
 }
-

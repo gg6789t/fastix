@@ -117,9 +117,8 @@ int timer_module_init(seL4_CPtr sched_control)
     if (err != 0) {
         return err;
     }
-    err = kobj_sel4_err(seL4_SchedControl_ConfigureFlags(sched_control, ticker_sc.cap,
-                                                         TICKER_BUDGET_US, TICKER_PERIOD_US, 0, 0,
-                                                         0));
+    err = kobj_sel4_err(seL4_SchedControl_ConfigureFlags(
+        sched_control, ticker_sc.cap, TICKER_BUDGET_US, TICKER_PERIOD_US, 0, 0, 0));
     if (err != 0) {
         return err;
     }
@@ -129,9 +128,10 @@ int timer_module_init(seL4_CPtr sched_control)
         return err;
     }
     seL4_UserContext regs;
-    arch_regs_init_entry(&regs, (uint64_t)(uintptr_t)&ticker_main,
-                         (uint64_t)(uintptr_t)(ticker_stack + sizeof(ticker_stack) / sizeof(ticker_stack[0])),
-                         timer_ntfn_badged);
+    arch_regs_init_entry(
+        &regs, (uint64_t)(uintptr_t)&ticker_main,
+        (uint64_t)(uintptr_t)(ticker_stack + sizeof(ticker_stack) / sizeof(ticker_stack[0])),
+        timer_ntfn_badged);
     /* Write registers without resuming (resume_target = 0); starts on first armed timer. */
     return kobj_sel4_err(seL4_TCB_WriteRegisters(ticker_tcb.cap, 0, 0, ARCH_REGS_COUNT, &regs));
 }
@@ -259,7 +259,8 @@ void timer_arm_park_timeout(struct thread *t)
 static void tick_sleepers(void)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &sleepers) {
+    LIST_FOREACH_SAFE(n, tmp, &sleepers)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, sleep_link);
         uint64_t now = clock_now_ns(t->sleep_clock);
         if (now < t->sleep_deadline_ns) {
@@ -302,7 +303,8 @@ static void tick_proc_timers(struct proc *p)
     }
 
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &p->posix_timers) {
+    LIST_FOREACH_SAFE(n, tmp, &p->posix_timers)
+    {
         struct posix_timer *pt = LIST_ENTRY(n, struct posix_timer, link);
         if (pt->deadline_ns == 0) {
             continue;
@@ -435,7 +437,8 @@ int timer_sys_getitimer(struct proc *p, int which, uint64_t cur_u)
 static struct posix_timer *find_ptimer(struct proc *p, int32_t id)
 {
     struct list_node *n;
-    LIST_FOREACH(n, &p->posix_timers) {
+    LIST_FOREACH(n, &p->posix_timers)
+    {
         struct posix_timer *pt = LIST_ENTRY(n, struct posix_timer, link);
         if (pt->id == id) {
             return pt;

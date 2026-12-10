@@ -12,7 +12,7 @@
 
 #include "rng.h"
 
-#define MACHINE   183            /* EM_AARCH64 */
+#define MACHINE   183 /* EM_AARCH64 */
 #define LO        0x400000ULL
 #define HI        0x40000000ULL
 #define IMG_SIZE  512
@@ -22,24 +22,36 @@
 static uint8_t good[IMG_SIZE];
 static int failures;
 
-#define EXPECT(cond, what) \
-    do { \
-        if (!(cond)) { \
+#define EXPECT(cond, what)                                           \
+    do {                                                             \
+        if (!(cond)) {                                               \
             fprintf(stderr, "FAIL: %s (line %d)\n", what, __LINE__); \
-            failures++; \
-        } \
+            failures++;                                              \
+        }                                                            \
     } while (0)
 
-static void put16(uint8_t *p, unsigned off, uint16_t v) { memcpy(p + off, &v, 2); }
-static void put32(uint8_t *p, unsigned off, uint32_t v) { memcpy(p + off, &v, 4); }
-static void put64(uint8_t *p, unsigned off, uint64_t v) { memcpy(p + off, &v, 8); }
+static void put16(uint8_t *p, unsigned off, uint16_t v)
+{
+    memcpy(p + off, &v, 2);
+}
+static void put32(uint8_t *p, unsigned off, uint32_t v)
+{
+    memcpy(p + off, &v, 4);
+}
+static void put64(uint8_t *p, unsigned off, uint64_t v)
+{
+    memcpy(p + off, &v, 8);
+}
 
 /* ELF header + 2 program headers (one R-X PT_LOAD, one PT_NOTE) + 64 bytes of "code". */
 static void build_good(void)
 {
     memset(good, 0, sizeof(good));
-    memcpy(good, "\x7f" "ELF\x02\x01\x01", 7);
-    put16(good, 16, 2);          /* ET_EXEC */
+    memcpy(good,
+           "\x7f"
+           "ELF\x02\x01\x01",
+           7);
+    put16(good, 16, 2); /* ET_EXEC */
     put16(good, 18, MACHINE);
     put32(good, 20, 1);
     put64(good, 24, LO + 0x100); /* entry */
@@ -86,10 +98,10 @@ static void test_pie_image(void)
     const uint64_t bias = 0x100000000ULL;
 
     memcpy(img, good, sizeof(img));
-    put16(img, 16, 3);                    /* ET_DYN */
-    put64(img, 24, 0x100);                /* entry, unbiased */
-    put64(img, 72, 0);                    /* segment covers the file from offset 0 ... */
-    put64(img, 80, 0);                    /* ... at address 0 (so it holds the phdrs) */
+    put16(img, 16, 3);     /* ET_DYN */
+    put64(img, 24, 0x100); /* entry, unbiased */
+    put64(img, 72, 0);     /* segment covers the file from offset 0 ... */
+    put64(img, 80, 0);     /* ... at address 0 (so it holds the phdrs) */
     put64(img, 96, 0x140);
     put64(img, 104, 0x1000);
     EXPECT(elf_open(&e, img, sizeof(img), MACHINE) == 0 && e.type == ELF_ET_DYN, "PIE opens");

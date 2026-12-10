@@ -39,8 +39,7 @@ int vnode_access(const struct vnode *v, const struct cred *cr, uint32_t mask)
 
 int vnode_may_delete(const struct vnode *dir, const struct vnode *v, const struct cred *cr)
 {
-    if (!(dir->mode & FASTIX_S_ISVTX) || cr->uid == 0 || cr->uid == v->uid ||
-        cr->uid == dir->uid) {
+    if (!(dir->mode & FASTIX_S_ISVTX) || cr->uid == 0 || cr->uid == v->uid || cr->uid == dir->uid) {
         return 0;
     }
     return -FASTIX_EPERM;

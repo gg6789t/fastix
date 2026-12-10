@@ -64,8 +64,8 @@ static char *pool_dup(struct exec_buf *b, const char *s)
     return dst;
 }
 
-static int copy_str_vec(struct vmspace *vs, uint64_t vec_u, struct exec_buf *b,
-                        const char **out, size_t max, size_t *count)
+static int copy_str_vec(struct vmspace *vs, uint64_t vec_u, struct exec_buf *b, const char **out,
+                        size_t max, size_t *count)
 {
     *count = 0;
     if (vec_u == 0) {
@@ -170,8 +170,8 @@ static int begin_exec_now(struct thread *caller, const uint64_t a[3], bool is_sp
         if (err != 0) {
             return err;
         }
-        uint32_t allowed = FASTIX_SPAWN_SETPGROUP | FASTIX_SPAWN_SETSIGDEF |
-                           FASTIX_SPAWN_SETSIGMASK;
+        uint32_t allowed =
+            FASTIX_SPAWN_SETPGROUP | FASTIX_SPAWN_SETSIGDEF | FASTIX_SPAWN_SETSIGMASK;
         if ((ebuf.sa.flags & ~allowed) != 0) {
             return -FASTIX_EINVAL;
         }
@@ -327,8 +327,8 @@ static int finish_execve(struct thread *caller, struct vmspace *vfsd_vs, uint64_
     }
     err = proc_tcb_set_space(p, caller, new_vs);
     if (err == 0) {
-        err = kobj_sel4_err(seL4_TCB_SetIPCBuffer(caller->tcb.cap, FASTIX_IPCBUF_BASE,
-                                                  caller->ipcbuf->cap));
+        err = kobj_sel4_err(
+            seL4_TCB_SetIPCBuffer(caller->tcb.cap, FASTIX_IPCBUF_BASE, caller->ipcbuf->cap));
     }
     if (err != 0) {
         vms_put(new_vs);
@@ -463,8 +463,8 @@ void exec_load_complete(uint32_t pid, uint32_t tid, int64_t result, uint64_t fil
     if (err == 0) {
         char interp[FASTIX_PATH_MAX];
         char opt_arg[256];
-        int sb = loader_parse_shebang(peek, peek_len, interp, sizeof(interp), opt_arg,
-                                      sizeof(opt_arg));
+        int sb =
+            loader_parse_shebang(peek, peek_len, interp, sizeof(interp), opt_arg, sizeof(opt_arg));
         if (sb < 0) {
             err = sb;
         } else if (sb == 1) {

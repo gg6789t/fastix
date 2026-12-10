@@ -82,9 +82,9 @@ static int move_to_devd(seL4_CPtr dst_slot, seL4_CPtr src_cap)
 static int mint_procd_ep_to_devd(seL4_CPtr dst_slot, uint32_t srvid)
 {
     uint64_t badge = fastix_badge_make(FASTIX_BADGE_SERVER, srvid, 0, 0);
-    seL4_Error err = seL4_CNode_Mint(devd_cnode.cap, dst_slot, FASTIX_DEVD_CSPACE_BITS,
-                                     cspace_root(), server_endpoint(), seL4_WordBits,
-                                     seL4_AllRights, badge);
+    seL4_Error err =
+        seL4_CNode_Mint(devd_cnode.cap, dst_slot, FASTIX_DEVD_CSPACE_BITS, cspace_root(),
+                        server_endpoint(), seL4_WordBits, seL4_AllRights, badge);
     return kobj_sel4_err(err);
 }
 
@@ -140,8 +140,8 @@ static int load_devd_elf(uint64_t *entry_out)
             continue;
         }
         uint64_t start_pg = seg.vaddr & ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
-        uint64_t end_pg = (seg.vaddr + seg.memsz + FASTIX_PAGE_SIZE - 1U) &
-                          ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
+        uint64_t end_pg =
+            (seg.vaddr + seg.memsz + FASTIX_PAGE_SIZE - 1U) & ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
         bool writable = (seg.flags & ELF_PF_W) != 0;
         bool exec = (seg.flags & ELF_PF_X) != 0;
 
@@ -157,8 +157,8 @@ static int load_devd_elf(uint64_t *entry_out)
             if (hi > lo) {
                 size_t dst_off = (size_t)(lo - va);
                 size_t src_off = (size_t)(seg.offset + (lo - seg.vaddr));
-                err = frame_write(f, dst_off, fastix_image_devd_start + src_off,
-                                  (size_t)(hi - lo), exec);
+                err = frame_write(f, dst_off, fastix_image_devd_start + src_off, (size_t)(hi - lo),
+                                  exec);
                 if (err != 0) {
                     return err;
                 }
@@ -202,8 +202,7 @@ int devboot_start(const seL4_BootInfo *bi)
     uint64_t entry = 0;
     struct frame *ipcbuf = NULL;
     struct frame *bi_frame = NULL;
-    if ((err = load_devd_elf(&entry)) != 0 ||
-        (err = frame_new(&ipcbuf)) != 0 ||
+    if ((err = load_devd_elf(&entry)) != 0 || (err = frame_new(&ipcbuf)) != 0 ||
         (err = map_into_devd(ipcbuf->cap, DEVD_VADDR_IPCBUF, true, false)) != 0 ||
         (err = frame_new(&bi_frame)) != 0) {
         return err;
@@ -242,8 +241,7 @@ int devboot_start(const seL4_BootInfo *bi)
     for (size_t i = 0; i < DEVD_STACK_PAGES; i++) {
         struct frame *sf = NULL;
         uint64_t va = DEVD_VADDR_STACK_TOP - (i + 1U) * FASTIX_PAGE_SIZE;
-        if ((err = frame_new(&sf)) != 0 ||
-            (err = map_into_devd(sf->cap, va, true, false)) != 0) {
+        if ((err = frame_new(&sf)) != 0 || (err = map_into_devd(sf->cap, va, true, false)) != 0) {
             return err;
         }
     }
@@ -252,9 +250,8 @@ int devboot_start(const seL4_BootInfo *bi)
      * 52-bit zero guard so lookups with depth seL4_WordBits resolve directly. */
     seL4_Word guard = seL4_CNode_CapData_new(0, seL4_WordBits - FASTIX_DEVD_CSPACE_BITS).words[0];
     if ((err = kobj_sel4_err(seL4_CNode_Mint(devd_cnode.cap, DEVD_CAP_SELF_CNODE,
-                                             FASTIX_DEVD_CSPACE_BITS, cspace_root(),
-                                             devd_cnode.cap, seL4_WordBits,
-                                             seL4_AllRights, guard))) != 0 ||
+                                             FASTIX_DEVD_CSPACE_BITS, cspace_root(), devd_cnode.cap,
+                                             seL4_WordBits, seL4_AllRights, guard))) != 0 ||
         (err = copy_to_devd(DEVD_CAP_SELF_VSPACE, devd_vspace.cap)) != 0 ||
         (err = copy_to_devd(DEVD_CAP_SELF_TCB, devd_tcb.cap)) != 0 ||
         (err = copy_to_devd(DEVD_CAP_SERVICE_EP, devd_service_ep.cap)) != 0 ||
@@ -302,12 +299,12 @@ int devboot_start(const seL4_BootInfo *bi)
     }
 
     /* Configure and start devd (mcp == prio so devd can set driver priorities). */
-    if ((err = kobj_sel4_err(seL4_TCB_Configure(devd_tcb.cap, devd_cnode.cap, guard,
-                                                devd_vspace.cap, 0, DEVD_VADDR_IPCBUF,
-                                                ipcbuf->cap))) != 0 ||
+    if ((err =
+             kobj_sel4_err(seL4_TCB_Configure(devd_tcb.cap, devd_cnode.cap, guard, devd_vspace.cap,
+                                              0, DEVD_VADDR_IPCBUF, ipcbuf->cap))) != 0 ||
         (err = kobj_sel4_err(seL4_SchedControl_ConfigureFlags(
-             bi->schedcontrol.start, devd_sc.cap,
-             FASTIX_DEFAULT_TIMESLICE_US, FASTIX_DEFAULT_TIMESLICE_US, 0, 0, 0))) != 0 ||
+             bi->schedcontrol.start, devd_sc.cap, FASTIX_DEFAULT_TIMESLICE_US,
+             FASTIX_DEFAULT_TIMESLICE_US, 0, 0, 0))) != 0 ||
         (err = kobj_sel4_err(seL4_TCB_SetSchedParams(devd_tcb.cap, seL4_CapInitThreadTCB,
                                                      FASTIX_DEVD_PRIO, FASTIX_DEVD_PRIO,
                                                      devd_sc.cap, seL4_CapNull))) != 0) {
@@ -324,9 +321,9 @@ int devboot_install_devd_ep(struct proc *p)
     if (devd_service_ep.cap == seL4_CapNull) {
         return -FASTIX_ENOENT;
     }
-    seL4_Error err = seL4_CNode_Copy(p->cnode.cap, FASTIX_CAP_DEVD_EP, FASTIX_ROOT_CNODE_BITS,
-                                     cspace_root(), devd_service_ep.cap, seL4_WordBits,
-                                     seL4_AllRights);
+    seL4_Error err =
+        seL4_CNode_Copy(p->cnode.cap, FASTIX_CAP_DEVD_EP, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                        devd_service_ep.cap, seL4_WordBits, seL4_AllRights);
     return kobj_sel4_err(err);
 }
 
@@ -337,9 +334,8 @@ int devboot_install_drv_ep(struct proc *p, uint32_t kind)
     }
     seL4_CPtr dst = FASTIX_CAP_DRV_FIRST + kind;
     (void)seL4_CNode_Delete(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS);
-    seL4_Error err = seL4_CNode_Copy(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS,
-                                     cspace_root(), drv_ep_slots[kind], seL4_WordBits,
-                                     seL4_AllRights);
+    seL4_Error err = seL4_CNode_Copy(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                                     drv_ep_slots[kind], seL4_WordBits, seL4_AllRights);
     return kobj_sel4_err(err);
 }
 
@@ -378,8 +374,8 @@ void devboot_handle_server_msg(seL4_Word badge, seL4_MessageInfo_t info, unsigne
                 } else {
                     (void)seL4_CNode_Delete(cspace_root(), dst, seL4_WordBits);
                 }
-                seL4_Error se = seL4_CNode_Move(cspace_root(), dst, seL4_WordBits,
-                                                cspace_root(), srv_recv_slot, seL4_WordBits);
+                seL4_Error se = seL4_CNode_Move(cspace_root(), dst, seL4_WordBits, cspace_root(),
+                                                srv_recv_slot, seL4_WordBits);
                 rc = kobj_sel4_err(se);
             }
         }

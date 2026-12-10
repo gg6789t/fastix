@@ -10,8 +10,8 @@
 #include "fsops.h"
 #include "vfsd.h"
 
-#define NOFILE    FASTIX_DEFAULT_NOFILE
-#define FD_FLAGS  (FASTIX_O_ACCMODE | FASTIX_O_APPEND | FASTIX_O_NONBLOCK)
+#define NOFILE   FASTIX_DEFAULT_NOFILE
+#define FD_FLAGS (FASTIX_O_ACCMODE | FASTIX_O_APPEND | FASTIX_O_NONBLOCK)
 
 static struct client *clients; /* FASTIX_VFS_MAX_CLIENTS, demand-paged */
 static struct slab_cache ofd_cache;
@@ -324,8 +324,11 @@ static int64_t install(struct client *c, const uint64_t a[4], int32_t *fd0, int3
         int fd = -FASTIX_ENOMEM;
         if (o != NULL) {
             uint32_t fl = (uint32_t)a[2 + i];
-            *o = (struct ofd){ .refs = 1, .flags = fl & FD_FLAGS, .owner = FASTIX_OWNER_PROCD,
-                               .obj = (uint32_t)a[i], .kind = fl >> FASTIX_VFS_KIND_SHIFT };
+            *o = (struct ofd){ .refs = 1,
+                               .flags = fl & FD_FLAGS,
+                               .owner = FASTIX_OWNER_PROCD,
+                               .obj = (uint32_t)a[i],
+                               .kind = fl >> FASTIX_VFS_KIND_SHIFT };
             fd = fd_install(c, o, 0, (fl & FASTIX_O_CLOEXEC) != 0);
             if (fd < 0) {
                 slab_free(&ofd_cache, o);

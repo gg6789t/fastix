@@ -14,8 +14,7 @@ struct list_node {
 };
 
 /* Pointer to the struct that contains `node` as field `member`. */
-#define LIST_ENTRY(node, type, member) \
-    ((type *)(void *)((char *)(node) - offsetof(type, member)))
+#define LIST_ENTRY(node, type, member) ((type *)(void *)((char *)(node) - offsetof(type, member)))
 
 static inline void list_init(struct list_node *head)
 {
@@ -45,7 +44,7 @@ static inline void list_push_back(struct list_node *head, struct list_node *node
 }
 
 #define LIST_FOREACH(pos, head) for ((pos) = (head)->next; (pos) != (head); (pos) = (pos)->next)
-#define LIST_FOREACH_SAFE(pos, tmp, head) \
+#define LIST_FOREACH_SAFE(pos, tmp, head)                            \
     for ((pos) = (head)->next, (tmp) = (pos)->next; (pos) != (head); \
          (pos) = (tmp), (tmp) = (pos)->next)
 

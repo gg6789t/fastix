@@ -169,9 +169,8 @@ static void destroy_single_thread(struct proc *p, struct thread *t)
     list_remove(&t->link);
     p->live_threads--;
     if (p->main_thread == t) {
-        p->main_thread = list_empty(&p->threads)
-                             ? NULL
-                             : LIST_ENTRY(p->threads.next, struct thread, link);
+        p->main_thread =
+            list_empty(&p->threads) ? NULL : LIST_ENTRY(p->threads.next, struct thread, link);
     }
     vms_remove_special(p->vs, ipcbuf_vaddr, FASTIX_PAGE_SIZE);
     if (slot != 0 && p->thread_cnode.block != NULL) {
@@ -209,7 +208,8 @@ void proc_kill_other_threads(struct thread *caller)
 {
     struct proc *p = caller->proc;
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &p->threads) {
+    LIST_FOREACH_SAFE(n, tmp, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (t != caller) {
             futex_exit_robust_list(t);

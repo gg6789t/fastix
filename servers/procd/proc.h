@@ -37,9 +37,9 @@ enum park_kind {
     PARK_PIPE_WRITE,
     PARK_EFD_READ,
     PARK_EFD_WRITE,
-    PARK_WAITID,  /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
-    PARK_SIGWAIT, /* rt_sigtimedwait */
-    PARK_VFS,     /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load) */
+    PARK_WAITID,    /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
+    PARK_SIGWAIT,   /* rt_sigtimedwait */
+    PARK_VFS,       /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load) */
     PARK_EXEC_WAIT, /* waits for the active vfsd exec_load slot to become free */
 };
 
@@ -51,13 +51,13 @@ struct futex_key {
 struct thread {
     struct list_node link; /* in proc->threads */
     struct proc *proc;
-    uint32_t tid;          /* main thread: tid == proc->pid */
-    uint16_t tid_slot;     /* 0 = main thread, 1..1023 = worker threads */
+    uint32_t tid;      /* main thread: tid == proc->pid */
+    uint16_t tid_slot; /* 0 = main thread, 1..1023 = worker threads */
     bool exited;
     struct kobj tcb;
     struct kobj sc;
-    seL4_CPtr fault_ep;    /* badged fault endpoint copy in procd's CNode */
-    struct frame *ipcbuf;  /* per-thread IPC buffer frame */
+    seL4_CPtr fault_ep;   /* badged fault endpoint copy in procd's CNode */
+    struct frame *ipcbuf; /* per-thread IPC buffer frame */
 
     struct reply_obj *park_reply;
     enum park_kind park_kind;
@@ -114,8 +114,8 @@ struct thread {
 
 struct proc {
     uint32_t pid;
-    uint16_t gen;          /* badge generation: stale badges never match */
-    uint32_t ppid;         /* 0 for PID 1 */
+    uint16_t gen;  /* badge generation: stale badges never match */
+    uint32_t ppid; /* 0 for PID 1 */
     uint32_t pgid;
     uint32_t sid;
     uint32_t uid, euid, suid;
@@ -128,10 +128,10 @@ struct proc {
     bool stop_reported;
     bool cont_pending;
     int stop_sig;
-    int status;            /* wait status, once a zombie */
+    int status; /* wait status, once a zombie */
 
-    struct vmspace *vs;    /* refcounted address space (shared during vfork) */
-    struct kobj cnode;     /* root CNode (64 slots) */
+    struct vmspace *vs;       /* refcounted address space (shared during vfork) */
+    struct kobj cnode;        /* root CNode (64 slots) */
     struct kobj thread_cnode; /* lazy level-2 CNode for worker thread caps (slot 63) */
     struct frame *procinfo;
 
@@ -152,10 +152,10 @@ struct proc {
     struct list_node posix_timers;
 
     /* vfsd link (vfslink.c, docs/adr/0003-vfsd-core.md). */
-    bool is_server;            /* system server (vfsd): user processes cannot signal it */
-    struct anon_shm *iowin;    /* every thread's I/O window, mapped at FASTIX_IOWIN_BASE */
-    uint32_t vfs_slot;         /* vfsd client slot, or FASTIX_VFS_NO_PARENT if none */
-    bool start_pending;        /* main thread starts with start_regs once vfsd is ready */
+    bool is_server;         /* system server (vfsd): user processes cannot signal it */
+    struct anon_shm *iowin; /* every thread's I/O window, mapped at FASTIX_IOWIN_BASE */
+    uint32_t vfs_slot;      /* vfsd client slot, or FASTIX_VFS_NO_PARENT if none */
+    bool start_pending;     /* main thread starts with start_regs once vfsd is ready */
     seL4_UserContext start_regs;
 
     /* Non-zero while this child was created by vfork() and still shares parent's vs. */
@@ -167,7 +167,7 @@ struct proc {
     char cmdline[256];
     uint16_t cmdline_len;
 
-    uint64_t ipc_count;    /* calls received from this process (tests) */
+    uint64_t ipc_count; /* calls received from this process (tests) */
 };
 
 void proc_module_init(seL4_CPtr endpoint, seL4_CPtr sched_control);

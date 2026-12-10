@@ -23,8 +23,8 @@ static struct vnode *fd_vnode(const struct client *c, int64_t fd, struct ofd **o
     return (*o)->v;
 }
 
-static int64_t do_read(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t buf_u,
-                       uint64_t len, uint64_t off)
+static int64_t do_read(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t buf_u, uint64_t len,
+                       uint64_t off)
 {
     if ((o->flags & FASTIX_O_ACCMODE) == FASTIX_O_WRONLY) {
         return -FASTIX_EBADF;
@@ -39,8 +39,8 @@ static int64_t do_read(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t b
     return dst != NULL ? v->ops->read(v, off, dst, len) : -FASTIX_EFAULT;
 }
 
-static int64_t do_write(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t buf_u,
-                        uint64_t len, uint64_t off)
+static int64_t do_write(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t buf_u, uint64_t len,
+                        uint64_t off)
 {
     if ((o->flags & FASTIX_O_ACCMODE) == FASTIX_O_RDONLY) {
         return -FASTIX_EBADF;

@@ -59,11 +59,12 @@ static int devd_info(uint64_t *drv_cnt, uint64_t *free_b, uint64_t *slots_u, uin
     return 0;
 }
 
-static int devd_drv_status(uint32_t kind, uint64_t *running, uint64_t *restarts,
-                           uint64_t *paddr, uint64_t *irq)
+static int devd_drv_status(uint32_t kind, uint64_t *running, uint64_t *restarts, uint64_t *paddr,
+                           uint64_t *irq)
 {
     seL4_SetMR(0, kind);
-    seL4_MessageInfo_t r = seL4_Call(devd_cptr(), seL4_MessageInfo_new(DEVD_OP_DRV_STATUS, 0, 0, 1));
+    seL4_MessageInfo_t r =
+        seL4_Call(devd_cptr(), seL4_MessageInfo_new(DEVD_OP_DRV_STATUS, 0, 0, 1));
     int64_t rc = (int64_t)seL4_GetMR(0);
     if (rc != 0 || seL4_MessageInfo_get_length(r) < 5) {
         return rc < 0 ? (int)rc : -FASTIX_EIO;
@@ -94,8 +95,8 @@ static void t_devd_and_uart(void)
     ok &= get_drv_ep(FASTIX_DRV_UART) == 0;
 
     if (ok) {
-        seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_UART),
-                                         seL4_MessageInfo_new(UART_OP_INFO, 0, 0, 0));
+        seL4_MessageInfo_t r =
+            seL4_Call(drv_cptr(FASTIX_DRV_UART), seL4_MessageInfo_new(UART_OP_INFO, 0, 0, 0));
         ok &= (int64_t)seL4_GetMR(0) == 0 && seL4_MessageInfo_get_length(r) >= 5;
         uint64_t tx0 = seL4_GetMR(3);
         ok &= (seL4_GetMR(1) == 0x09000000ULL && seL4_GetMR(2) == 33U);
@@ -135,7 +136,8 @@ static void t_rtc_pl031(void)
         /* Check VDSO CLOCK_REALTIME matches the RTC within 5 seconds. */
         uint64_t vdso_rt_ns = fastix_clock_realtime_ns();
         uint64_t vdso_sec = vdso_rt_ns / NS_PER_SEC;
-        uint64_t diff_vdso = vdso_sec >= epoch_sec ? (vdso_sec - epoch_sec) : (epoch_sec - vdso_sec);
+        uint64_t diff_vdso =
+            vdso_sec >= epoch_sec ? (vdso_sec - epoch_sec) : (epoch_sec - vdso_sec);
         ok &= (diff_vdso <= 5ULL);
 
         /* Check procd clock_gettime(CLOCK_REALTIME) matches too. */
@@ -151,8 +153,8 @@ static void t_rtc_pl031(void)
 static int rng_read(uint8_t *out, size_t len)
 {
     seL4_SetMR(0, len);
-    seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_RNG),
-                                     seL4_MessageInfo_new(RNG_OP_READ, 0, 0, 1));
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_RNG), seL4_MessageInfo_new(RNG_OP_READ, 0, 0, 1));
     int64_t rc = (int64_t)seL4_GetMR(0);
     if (rc < 0) {
         return (int)rc;
@@ -219,8 +221,8 @@ static int blk_write_sector(uint64_t sector, const uint8_t *buf)
 static int blk_read_sector(uint64_t sector, uint8_t *buf)
 {
     seL4_SetMR(0, sector);
-    seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_BLK),
-                                     seL4_MessageInfo_new(BLK_OP_READ, 0, 0, 1));
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_READ, 0, 0, 1));
     int64_t rc = (int64_t)seL4_GetMR(0);
     if (rc != 0) {
         return (int)rc;

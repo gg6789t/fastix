@@ -43,20 +43,20 @@ struct vfs_work {
     bool cloexec;         /* NEW: leave out the parent's FD_CLOEXEC descriptors */
     uint32_t pid;         /* client process (NEW, EXEC: checked with gen before starting it) */
     uint16_t gen;
-    uint32_t waiter_pid;  /* thread parked in PARK_VFS for this item, 0 = none */
+    uint32_t waiter_pid; /* thread parked in PARK_VFS for this item, 0 = none */
     uint32_t waiter_tid;
-    uint32_t obj[2];      /* INSTALL */
+    uint32_t obj[2]; /* INSTALL */
     uint32_t flags[2];
 };
 
 /* procd's record of one vfsd client; lives from vfslink_new until vfsd acknowledges EXIT. */
 struct vfs_client {
-    bool mapped;              /* window, info page and FD table are mapped in vfsd */
-    struct anon_shm *win;     /* the process's I/O windows */
-    struct frame *info;       /* the process's procinfo page */
-    struct frame *fdexp;      /* exported FD table, written by vfsd */
-    seL4_CPtr view;           /* procd's read-only mapping of fdexp */
-    struct vfs_work *exit;    /* reserved EXIT item, so exit never fails */
+    bool mapped;           /* window, info page and FD table are mapped in vfsd */
+    struct anon_shm *win;  /* the process's I/O windows */
+    struct frame *info;    /* the process's procinfo page */
+    struct frame *fdexp;   /* exported FD table, written by vfsd */
+    seL4_CPtr view;        /* procd's read-only mapping of fdexp */
+    struct vfs_work *exit; /* reserved EXIT item, so exit never fails */
 };
 
 static struct proc *vfsd;
@@ -348,8 +348,11 @@ void vfslink_exit(struct proc *p)
     struct vfs_client *c = clients[p->vfs_slot];
     struct vfs_work *w = c->exit;
     c->exit = NULL; /* freed when vfsd acknowledges it */
-    *w = (struct vfs_work){ .kind = FASTIX_VFSW_EXIT, .slot = p->vfs_slot, .pid = p->pid,
-                            .gen = p->gen, .parent_slot = VFSLINK_NO_SLOT };
+    *w = (struct vfs_work){ .kind = FASTIX_VFSW_EXIT,
+                            .slot = p->vfs_slot,
+                            .pid = p->pid,
+                            .gen = p->gen,
+                            .parent_slot = VFSLINK_NO_SLOT };
     p->vfs_slot = VFSLINK_NO_SLOT;
     enqueue(w);
 }
@@ -731,8 +734,7 @@ static int vfsd_caps(struct proc *p)
         e = seL4_TCB_BindNotification(p->main_thread->tcb.cap, wake_ntfn.cap);
     }
     if (e == seL4_NoError) {
-        e = seL4_TCB_SetPriority(p->main_thread->tcb.cap, seL4_CapInitThreadTCB,
-                                 FASTIX_VFSD_PRIO);
+        e = seL4_TCB_SetPriority(p->main_thread->tcb.cap, seL4_CapInitThreadTCB, FASTIX_VFSD_PRIO);
     }
     return kobj_sel4_err(e);
 }

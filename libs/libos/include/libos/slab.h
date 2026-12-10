@@ -24,10 +24,10 @@ struct slab_free; /* free objects link through their own first bytes */
 
 struct slab_cache {
     const char *name;
-    size_t obj_size;          /* rounded up to SLAB_ALIGN */
-    struct slab_free *free;   /* free objects */
-    uint64_t in_use;          /* objects handed out right now */
-    uint64_t pages;           /* pages taken from the provider */
+    size_t obj_size;        /* rounded up to SLAB_ALIGN */
+    struct slab_free *free; /* free objects */
+    uint64_t in_use;        /* objects handed out right now */
+    uint64_t pages;         /* pages taken from the provider */
     struct slab_provider provider;
 };
 

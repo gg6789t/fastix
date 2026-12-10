@@ -108,24 +108,48 @@ static int check(uint64_t *sp)
     const uint64_t *aux = find_auxv(sp);
     uint64_t entry = (uint64_t)(uintptr_t)&_start;
 
-    if (argc != 1 || argv[1] != 0 || !str_eq(argv[0], EXPECT_NAME)) return 1;
-    if (envp[0] == 0 || !str_eq(envp[0], "FASTIX=1") || envp[1] != 0) return 2;
-    if (aux_get(aux, FASTIX_AT_PAGESZ) != 4096 || aux_get(aux, FASTIX_AT_PHENT) != 56) return 3;
-    if (aux_get(aux, FASTIX_AT_ENTRY) != entry) return 4;
+    if (argc != 1 || argv[1] != 0 || !str_eq(argv[0], EXPECT_NAME)) {
+        return 1;
+    }
+    if (envp[0] == 0 || !str_eq(envp[0], "FASTIX=1") || envp[1] != 0) {
+        return 2;
+    }
+    if (aux_get(aux, FASTIX_AT_PAGESZ) != 4096 || aux_get(aux, FASTIX_AT_PHENT) != 56) {
+        return 3;
+    }
+    if (aux_get(aux, FASTIX_AT_ENTRY) != entry) {
+        return 4;
+    }
     uint64_t phdr = aux_get(aux, FASTIX_AT_PHDR), phnum = aux_get(aux, FASTIX_AT_PHNUM);
-    if (phdr == 0 || phnum == 0 || !has_load_segment(phdr, phnum)) return 5;
-    if (aux_get(aux, FASTIX_AT_RANDOM) == 0) return 6;
-    if (aux_get(aux, FASTIX_AT_EXECFN) != (uint64_t)(uintptr_t)argv[0]) return 7;
-    if (((uint64_t)(uintptr_t)sp & 15) != 0) return 8;
+    if (phdr == 0 || phnum == 0 || !has_load_segment(phdr, phnum)) {
+        return 5;
+    }
+    if (aux_get(aux, FASTIX_AT_RANDOM) == 0) {
+        return 6;
+    }
+    if (aux_get(aux, FASTIX_AT_EXECFN) != (uint64_t)(uintptr_t)argv[0]) {
+        return 7;
+    }
+    if (((uint64_t)(uintptr_t)sp & 15) != 0) {
+        return 8;
+    }
 #ifdef HELLO_PIE
-    if (entry < FASTIX_PIE_BASE || entry >= FASTIX_MMAP_BASE) return 9;
+    if (entry < FASTIX_PIE_BASE || entry >= FASTIX_MMAP_BASE) {
+        return 9;
+    }
 #else
-    if (entry < FASTIX_EXEC_BASE || entry >= FASTIX_EXEC_END) return 9;
+    if (entry < FASTIX_EXEC_BASE || entry >= FASTIX_EXEC_END) {
+        return 9;
+    }
 #endif
-    if (data_value != 5 || bss_value != 0) return 10;
+    if (data_value != 5 || bss_value != 0) {
+        return 10;
+    }
     data_value = 6;
     bss_value = 1;
-    if (data_value != 6 || bss_value != 1) return 11;
+    if (data_value != 6 || bss_value != 1) {
+        return 11;
+    }
     return 42;
 }
 

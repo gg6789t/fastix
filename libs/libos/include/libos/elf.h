@@ -17,8 +17,8 @@
 
 #define ELF64_PHDR_SIZE 56 /* bytes per program header (AT_PHENT) */
 
-#define ELF_ET_EXEC 2  /* fixed-address executable */
-#define ELF_ET_DYN  3  /* position-independent executable (static PIE) */
+#define ELF_ET_EXEC 2 /* fixed-address executable */
+#define ELF_ET_DYN  3 /* position-independent executable (static PIE) */
 
 /* Optional reader callback when ELF bytes are not in a flat buffer. Returns 0 or -errno. */
 typedef int (*elf_read_fn)(void *ctx, uint64_t off, void *dst, size_t len);
@@ -28,8 +28,8 @@ struct elf_image {
     elf_read_fn read;
     void *read_ctx;
     size_t size;
-    uint16_t type;   /* ELF_ET_EXEC or ELF_ET_DYN */
-    uint64_t entry;  /* with bias applied, after elf_set_load */
+    uint16_t type;  /* ELF_ET_EXEC or ELF_ET_DYN */
+    uint64_t entry; /* with bias applied, after elf_set_load */
     uint64_t phoff;
     uint16_t phnum;
     uint64_t bias;   /* added to every address (0 for ELF_ET_EXEC) */

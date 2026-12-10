@@ -10,8 +10,7 @@
 #define VIRTIO_MAX_CHAIN 3U
 
 int virtio_init(struct virtio_dev *v, uintptr_t mmio, uint32_t expected_dev_id,
-                seL4_CPtr qdma_frame, void *qdma_vaddr,
-                seL4_CPtr irq_handler, seL4_CPtr irq_ntfn)
+                seL4_CPtr qdma_frame, void *qdma_vaddr, seL4_CPtr irq_handler, seL4_CPtr irq_ntfn)
 {
     if (v == NULL || mmio == 0 || qdma_vaddr == NULL) {
         return -FASTIX_EINVAL;
@@ -107,8 +106,8 @@ int virtio_init(struct virtio_dev *v, uintptr_t mmio, uint32_t expected_dev_id,
     return 0;
 }
 
-int virtio_submit_sync(struct virtio_dev *v, const struct virtio_seg *segs,
-                       size_t nsegs, uint32_t *used_len_out)
+int virtio_submit_sync(struct virtio_dev *v, const struct virtio_seg *segs, size_t nsegs,
+                       uint32_t *used_len_out)
 {
     if (v == NULL || segs == NULL || nsegs == 0 || nsegs > VIRTIO_MAX_CHAIN) {
         return -FASTIX_EINVAL;

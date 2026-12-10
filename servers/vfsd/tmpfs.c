@@ -6,7 +6,7 @@
 
 #include "tmpfs.h"
 
-#define PAGE FASTIX_PAGE_SIZE
+#define PAGE         FASTIX_PAGE_SIZE
 #define FIRST_COOKIE 3u /* 1 = ".", 2 = ".." */
 
 struct tmpfs {
@@ -79,7 +79,8 @@ static void touch(struct vnode *v, bool mtime)
 static struct tdirent *find(struct tnode *dir, const char *name, size_t len)
 {
     struct list_node *n;
-    LIST_FOREACH(n, &dir->entries) {
+    LIST_FOREACH(n, &dir->entries)
+    {
         struct tdirent *d = LIST_ENTRY(n, struct tdirent, link);
         if (d->len == len && memcmp(d->name, name, len) == 0) {
             return d;
@@ -302,20 +303,27 @@ static int t_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out)
     struct tnode *t = T(dir);
     if (cookie < FIRST_COOKIE - 1u) {
         struct tnode *p = cookie == 0 ? t : (t->parent != NULL ? t->parent : t);
-        *out = (struct dir_entry){ .ino = p->v.ino, .cookie = cookie + 1, .type = FASTIX_DT_DIR,
-                                   .name = "..", .len = cookie == 0 ? 1u : 2u };
+        *out = (struct dir_entry){ .ino = p->v.ino,
+                                   .cookie = cookie + 1,
+                                   .type = FASTIX_DT_DIR,
+                                   .name = "..",
+                                   .len = cookie == 0 ? 1u : 2u };
         return 1;
     }
     struct list_node *n;
-    LIST_FOREACH(n, &t->entries) {
+    LIST_FOREACH(n, &t->entries)
+    {
         struct tdirent *d = LIST_ENTRY(n, struct tdirent, link);
         if (d->cookie > cookie) {
             uint32_t fmt = d->node->v.mode & FASTIX_S_IFMT;
             uint8_t type = fmt == FASTIX_S_IFDIR   ? FASTIX_DT_DIR
                            : fmt == FASTIX_S_IFLNK ? FASTIX_DT_LNK
                                                    : FASTIX_DT_REG;
-            *out = (struct dir_entry){ .ino = d->node->v.ino, .cookie = d->cookie, .type = type,
-                                       .name = d->name, .len = d->len };
+            *out = (struct dir_entry){ .ino = d->node->v.ino,
+                                       .cookie = d->cookie,
+                                       .type = type,
+                                       .name = d->name,
+                                       .len = d->len };
             return 1;
         }
     }

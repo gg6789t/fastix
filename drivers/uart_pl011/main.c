@@ -14,16 +14,16 @@
 #include <sel4/sel4.h>
 
 /* PL011 register offsets (ARM DDI 0183). */
-#define PL011_DR      0x000U
-#define PL011_FR      0x018U
-#define PL011_IMSC    0x038U
-#define PL011_ICR     0x044U
+#define PL011_DR   0x000U
+#define PL011_FR   0x018U
+#define PL011_IMSC 0x038U
+#define PL011_ICR  0x044U
 
 #define PL011_FR_RXFE (1U << 4)
 #define PL011_FR_TXFF (1U << 5)
 #define PL011_INT_RX  (1U << 4)
 
-#define RX_RING_CAP   256U
+#define RX_RING_CAP 256U
 
 static uintptr_t uart_base;
 static struct drv_irq uart_irq;

@@ -59,53 +59,51 @@ static void fill_fpu(uint64_t seed)
     for (int i = 0; i < 64; i++) {
         buf[i] = seed + (uint64_t)i * 0x0101010101010101ULL;
     }
-    __asm__ volatile(
-        "ldp q0,  q1,  [%0, #0]\n"
-        "ldp q2,  q3,  [%0, #32]\n"
-        "ldp q4,  q5,  [%0, #64]\n"
-        "ldp q6,  q7,  [%0, #96]\n"
-        "ldp q8,  q9,  [%0, #128]\n"
-        "ldp q10, q11, [%0, #160]\n"
-        "ldp q12, q13, [%0, #192]\n"
-        "ldp q14, q15, [%0, #224]\n"
-        "ldp q16, q17, [%0, #256]\n"
-        "ldp q18, q19, [%0, #288]\n"
-        "ldp q20, q21, [%0, #320]\n"
-        "ldp q22, q23, [%0, #352]\n"
-        "ldp q24, q25, [%0, #384]\n"
-        "ldp q26, q27, [%0, #416]\n"
-        "ldp q28, q29, [%0, #448]\n"
-        "ldp q30, q31, [%0, #480]\n"
-        :
-        : "r"(buf)
-        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11",
-          "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
-          "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31");
+    __asm__ volatile("ldp q0,  q1,  [%0, #0]\n"
+                     "ldp q2,  q3,  [%0, #32]\n"
+                     "ldp q4,  q5,  [%0, #64]\n"
+                     "ldp q6,  q7,  [%0, #96]\n"
+                     "ldp q8,  q9,  [%0, #128]\n"
+                     "ldp q10, q11, [%0, #160]\n"
+                     "ldp q12, q13, [%0, #192]\n"
+                     "ldp q14, q15, [%0, #224]\n"
+                     "ldp q16, q17, [%0, #256]\n"
+                     "ldp q18, q19, [%0, #288]\n"
+                     "ldp q20, q21, [%0, #320]\n"
+                     "ldp q22, q23, [%0, #352]\n"
+                     "ldp q24, q25, [%0, #384]\n"
+                     "ldp q26, q27, [%0, #416]\n"
+                     "ldp q28, q29, [%0, #448]\n"
+                     "ldp q30, q31, [%0, #480]\n"
+                     :
+                     : "r"(buf)
+                     : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10",
+                       "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21",
+                       "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31");
 }
 
 static int check_fpu(uint64_t seed)
 {
     uint64_t buf[64] __attribute__((aligned(16)));
-    __asm__ volatile(
-        "stp q0,  q1,  [%0, #0]\n"
-        "stp q2,  q3,  [%0, #32]\n"
-        "stp q4,  q5,  [%0, #64]\n"
-        "stp q6,  q7,  [%0, #96]\n"
-        "stp q8,  q9,  [%0, #128]\n"
-        "stp q10, q11, [%0, #160]\n"
-        "stp q12, q13, [%0, #192]\n"
-        "stp q14, q15, [%0, #224]\n"
-        "stp q16, q17, [%0, #256]\n"
-        "stp q18, q19, [%0, #288]\n"
-        "stp q20, q21, [%0, #320]\n"
-        "stp q22, q23, [%0, #352]\n"
-        "stp q24, q25, [%0, #384]\n"
-        "stp q26, q27, [%0, #416]\n"
-        "stp q28, q29, [%0, #448]\n"
-        "stp q30, q31, [%0, #480]\n"
-        :
-        : "r"(buf)
-        : "memory");
+    __asm__ volatile("stp q0,  q1,  [%0, #0]\n"
+                     "stp q2,  q3,  [%0, #32]\n"
+                     "stp q4,  q5,  [%0, #64]\n"
+                     "stp q6,  q7,  [%0, #96]\n"
+                     "stp q8,  q9,  [%0, #128]\n"
+                     "stp q10, q11, [%0, #160]\n"
+                     "stp q12, q13, [%0, #192]\n"
+                     "stp q14, q15, [%0, #224]\n"
+                     "stp q16, q17, [%0, #256]\n"
+                     "stp q18, q19, [%0, #288]\n"
+                     "stp q20, q21, [%0, #320]\n"
+                     "stp q22, q23, [%0, #352]\n"
+                     "stp q24, q25, [%0, #384]\n"
+                     "stp q26, q27, [%0, #416]\n"
+                     "stp q28, q29, [%0, #448]\n"
+                     "stp q30, q31, [%0, #480]\n"
+                     :
+                     : "r"(buf)
+                     : "memory");
     for (int i = 0; i < 64; i++) {
         if (buf[i] != seed + (uint64_t)i * 0x0101010101010101ULL) {
             return 0;
@@ -486,7 +484,8 @@ static void t_timers(void)
     };
     int32_t tid = -1;
     ok &= fastix_sys3(FASTIX_SYS_timer_create, FASTIX_CLOCK_MONOTONIC, (uint64_t)(uintptr_t)&sev,
-                      (uint64_t)(uintptr_t)&tid) == 0 && tid >= 0;
+                      (uint64_t)(uintptr_t)&tid) == 0 &&
+          tid >= 0;
 
     struct fastix_itimerspec its = {
         .it_interval = { 0, 10000000 }, /* 10 ms periodic */
@@ -495,8 +494,8 @@ static void t_timers(void)
     ok &= fastix_sys4(FASTIX_SYS_timer_settime, (uint64_t)(int64_t)tid, 0,
                       (uint64_t)(uintptr_t)&its, 0) == 0;
     struct fastix_itimerspec gt = { 0 };
-    ok &= fastix_sys2(FASTIX_SYS_timer_gettime, (uint64_t)(int64_t)tid,
-                      (uint64_t)(uintptr_t)&gt) == 0;
+    ok &= fastix_sys2(FASTIX_SYS_timer_gettime, (uint64_t)(int64_t)tid, (uint64_t)(uintptr_t)&gt) ==
+          0;
     ok &= gt.it_interval.tv_nsec == 10000000;
 
     for (int i = 0; i < 60 && ptimer_hits < 3; i++) {

@@ -136,7 +136,8 @@ static void t_sigtimedwait(void)
 
     /* A. An already pending signal is returned at once, with its siginfo. */
     struct fastix_siginfo q = { .si_code = FASTIX_SI_QUEUE, .si_value = 55 };
-    ok &= fastix_sys3(FASTIX_SYS_rt_sigqueueinfo, self, (uint64_t)rt1, (uint64_t)(uintptr_t)&q) == 0;
+    ok &=
+        fastix_sys3(FASTIX_SYS_rt_sigqueueinfo, self, (uint64_t)rt1, (uint64_t)(uintptr_t)&q) == 0;
     ok &= sys_sigtimedwait(waited, &si, -1) == rt1;
     ok &= si.si_signo == rt1 && si.si_code == FASTIX_SI_QUEUE && si.si_value == 55;
 

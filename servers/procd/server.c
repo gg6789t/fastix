@@ -153,7 +153,6 @@ static enum outcome sys_execve(struct call *c)
     return park_for_vfs(c, start_execve);
 }
 
-
 /* waitid(idtype, id, siginfo *infop, options): fills *infop; returns 0. */
 static enum outcome sys_waitid(struct call *c)
 {
@@ -353,8 +352,8 @@ static enum outcome test_hook(struct call *c)
         return OUT_REPLY;
     }
     case FASTIX_TEST_GET_DRV_EP: {
-        int err = c->p->pid == 1 ? devboot_install_drv_ep(c->p, (uint32_t)c->arg[0])
-                                 : -FASTIX_EPERM;
+        int err =
+            c->p->pid == 1 ? devboot_install_drv_ep(c->p, (uint32_t)c->arg[0]) : -FASTIX_EPERM;
         c->ret[0] = (uint64_t)(int64_t)err;
         return OUT_REPLY;
     }
@@ -478,16 +477,16 @@ static enum outcome handle_syscall(struct call *c)
         vms_brk(p->vs, c->arg[0], &c->ret[0]);
         return OUT_REPLY;
     case FASTIX_SYS_mmap: /* addr, len, prot, flags, fd, offset */
-        err = vms_mmap(p->vs, c->arg[0], c->arg[1], (uint32_t)c->arg[2], (uint32_t)c->arg[3],
-                       &addr);
+        err =
+            vms_mmap(p->vs, c->arg[0], c->arg[1], (uint32_t)c->arg[2], (uint32_t)c->arg[3], &addr);
         c->ret[0] = err != 0 ? (uint64_t)(int64_t)err : addr;
         return OUT_REPLY;
     case FASTIX_SYS_munmap:
         c->ret[0] = (uint64_t)(int64_t)vms_munmap(p->vs, c->arg[0], c->arg[1]);
         return OUT_REPLY;
     case FASTIX_SYS_mprotect:
-        c->ret[0] = (uint64_t)(int64_t)vms_mprotect(p->vs, c->arg[0], c->arg[1],
-                                                    (uint32_t)c->arg[2]);
+        c->ret[0] =
+            (uint64_t)(int64_t)vms_mprotect(p->vs, c->arg[0], c->arg[1], (uint32_t)c->arg[2]);
         return OUT_REPLY;
     case FASTIX_SYS_rt_sigaction:
         c->ret[0] = (uint64_t)(int64_t)sig_sys_action(p, (int)c->arg[0], c->arg[1], c->arg[2]);
@@ -519,8 +518,8 @@ static enum outcome handle_syscall(struct call *c)
                                                       (int)c->arg[2]);
         return OUT_REPLY;
     case FASTIX_SYS_rt_sigqueueinfo:
-        c->ret[0] = (uint64_t)(int64_t)sig_sys_queueinfo(p, (uint32_t)c->arg[0], (int)c->arg[1],
-                                                         c->arg[2]);
+        c->ret[0] =
+            (uint64_t)(int64_t)sig_sys_queueinfo(p, (uint32_t)c->arg[0], (int)c->arg[1], c->arg[2]);
         return OUT_REPLY;
     case FASTIX_SYS_clock_gettime:
         return sys_clock_gettime(c);

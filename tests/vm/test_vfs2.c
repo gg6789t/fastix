@@ -69,9 +69,11 @@ static void t_fd_sharing(void)
     ok &= v_write(fd, "12345", 5) == 5 && v_lseek(d, 0, FASTIX_SEEK_CUR) == 5;
     ok &= v_fcntl(d, FASTIX_F_SETFL, FASTIX_O_APPEND) == 0 &&
           v_fcntl(fd, FASTIX_F_GETFL, 0) == (FASTIX_O_RDWR | FASTIX_O_APPEND);
-    ok &= v_dup3(fd, 100, FASTIX_O_CLOEXEC) == 100 && v_fcntl(100, FASTIX_F_GETFD, 0) == FASTIX_FD_CLOEXEC;
+    ok &= v_dup3(fd, 100, FASTIX_O_CLOEXEC) == 100 &&
+          v_fcntl(100, FASTIX_F_GETFD, 0) == FASTIX_FD_CLOEXEC;
     ok &= v_dup3(fd, fd, 0) == -FASTIX_EINVAL && v_dup3(fd, 5000, 0) == -FASTIX_EBADF;
-    ok &= v_fcntl(fd, FASTIX_F_DUPFD, 200) == 200 && v_fcntl(fd, FASTIX_F_DUPFD, 5000) == -FASTIX_EINVAL;
+    ok &= v_fcntl(fd, FASTIX_F_DUPFD, 200) == 200 &&
+          v_fcntl(fd, FASTIX_F_DUPFD, 5000) == -FASTIX_EINVAL;
     /* A forked child shares the open file description, so its seek moves ours. */
     int64_t pid = fastix_sys0(FASTIX_SYS_fork);
     if (pid == 0) {
@@ -94,7 +96,8 @@ static void t_pipes_in_vfsd(void)
     struct fastix_stat st;
     int32_t p[2] = { -1, -1 };
     char buf[8];
-    int ok = fastix_sys2(FASTIX_SYS_pipe2, (uint64_t)(uintptr_t)p, 0) == 0 && p[0] >= 0 && p[1] >= 0;
+    int ok =
+        fastix_sys2(FASTIX_SYS_pipe2, (uint64_t)(uintptr_t)p, 0) == 0 && p[0] >= 0 && p[1] >= 0;
     ok &= v_fstat(p[0], &st) == 0 && (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFIFO;
     ok &= v_lseek(p[0], 0, FASTIX_SEEK_SET) == -FASTIX_ESPIPE &&
           v_pread(p[0], buf, 1, 0) == -FASTIX_ESPIPE;
@@ -119,7 +122,8 @@ static void t_cwd_mount(void)
     struct vfs_counts before = v_counts();
     struct fastix_stat st, st2;
     char cwd[64];
-    int ok = v_mkdir("/m", 0755) == 0 && v_mkdir("/m/sub", 0755) == 0 && v_mkdir("/m/mnt", 0755) == 0;
+    int ok =
+        v_mkdir("/m", 0755) == 0 && v_mkdir("/m/sub", 0755) == 0 && v_mkdir("/m/mnt", 0755) == 0;
     ok &= v_chdir("/m/sub") == 0 && v_getcwd(cwd, sizeof(cwd)) == 7 && str_same(cwd, "/m/sub");
     int64_t fd = v_open("x", NEW_RW, 0644); /* relative to the cwd */
     ok &= fd >= 0 && v_close(fd) == 0 && v_stat("/m/sub/x", &st, 0) == 0;
@@ -127,14 +131,16 @@ static void t_cwd_mount(void)
     ok &= v_chdir("/../..") == 0 && v_getcwd(cwd, sizeof(cwd)) == 2 && str_same(cwd, "/");
     ok &= v_getcwd(cwd, 1) == -FASTIX_ERANGE && v_stat("/../../m/./sub/../sub/x", &st, 0) == 0;
     /* A tmpfs mounted on /m/mnt: new device, ".." leads back across the mount. */
-    ok &= v_mount_tmpfs("/m/mnt") == 0 && v_stat("/m/mnt", &st, 0) == 0 && v_stat("/m", &st2, 0) == 0;
+    ok &=
+        v_mount_tmpfs("/m/mnt") == 0 && v_stat("/m/mnt", &st, 0) == 0 && v_stat("/m", &st2, 0) == 0;
     ok &= st.st_dev != st2.st_dev && v_put_file("/m/mnt/y", "y", 0644) == 0;
     ok &= v_chdir("/m/mnt") == 0 && v_getcwd(cwd, sizeof(cwd)) == 7 && str_same(cwd, "/m/mnt");
     ok &= v_stat("..", &st, 0) == 0 && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev;
     ok &= v_link("/m/mnt/y", "/m/ylink") == -FASTIX_EXDEV &&
           v_rename("/m/mnt/y", "/m/y", 0) == -FASTIX_EXDEV;
     ok &= v_umount("/m/mnt") == -FASTIX_EBUSY && v_rmdir("/m/mnt") == -FASTIX_EBUSY; /* in use */
-    ok &= v_chdir("/") == 0 && v_umount("/m/mnt") == 0 && v_stat("/m/mnt/y", &st, 0) == -FASTIX_ENOENT;
+    ok &= v_chdir("/") == 0 && v_umount("/m/mnt") == 0 &&
+          v_stat("/m/mnt/y", &st, 0) == -FASTIX_ENOENT;
     ok &= v_umount("/m/mnt") == -FASTIX_EINVAL;
     /* fchdir, and a cwd that is removed while in use. */
     fd = v_open("/m", FASTIX_O_RDONLY | FASTIX_O_DIRECTORY, 0);
@@ -152,18 +158,42 @@ static int unprivileged_checks(void)
 {
     struct fastix_stat st;
     int64_t fd;
-    if (v_open("/p/secret", FASTIX_O_RDONLY, 0) != -FASTIX_EACCES) return 1;
-    if (v_stat("/p/secret", &st, 0) != 0) return 2;
-    if (v_open("/p/closed/inner", FASTIX_O_RDONLY, 0) != -FASTIX_EACCES) return 3;
-    if (v_open("/p/new", NEW_RW, 0644) != -FASTIX_EACCES) return 4;
-    if (v_access("/p/secret", FASTIX_R_OK) != -FASTIX_EACCES) return 5;
-    if (v_access("/p/secret", FASTIX_F_OK) != 0) return 6;
-    if (v_chmod("/p/secret", 0644) != -FASTIX_EPERM) return 7;
-    if (v_mount_tmpfs("/p") != -FASTIX_EPERM) return 8;
-    if (v_unlink("/tx/rootfile") != -FASTIX_EPERM) return 9; /* sticky directory */
-    if ((fd = v_open("/tx/mine", NEW_RW, 0666)) < 0 || v_fstat(fd, &st) != 0) return 10;
-    if (st.st_uid != 1000 || st.st_gid != 100 || (st.st_mode & 0777u) != (0666u & ~022u)) return 11;
-    if (v_close(fd) != 0 || v_unlink("/tx/mine") != 0) return 12;
+    if (v_open("/p/secret", FASTIX_O_RDONLY, 0) != -FASTIX_EACCES) {
+        return 1;
+    }
+    if (v_stat("/p/secret", &st, 0) != 0) {
+        return 2;
+    }
+    if (v_open("/p/closed/inner", FASTIX_O_RDONLY, 0) != -FASTIX_EACCES) {
+        return 3;
+    }
+    if (v_open("/p/new", NEW_RW, 0644) != -FASTIX_EACCES) {
+        return 4;
+    }
+    if (v_access("/p/secret", FASTIX_R_OK) != -FASTIX_EACCES) {
+        return 5;
+    }
+    if (v_access("/p/secret", FASTIX_F_OK) != 0) {
+        return 6;
+    }
+    if (v_chmod("/p/secret", 0644) != -FASTIX_EPERM) {
+        return 7;
+    }
+    if (v_mount_tmpfs("/p") != -FASTIX_EPERM) {
+        return 8;
+    }
+    if (v_unlink("/tx/rootfile") != -FASTIX_EPERM) {
+        return 9; /* sticky directory */
+    }
+    if ((fd = v_open("/tx/mine", NEW_RW, 0666)) < 0 || v_fstat(fd, &st) != 0) {
+        return 10;
+    }
+    if (st.st_uid != 1000 || st.st_gid != 100 || (st.st_mode & 0777u) != (0666u & ~022u)) {
+        return 11;
+    }
+    if (v_close(fd) != 0 || v_unlink("/tx/mine") != 0) {
+        return 12;
+    }
     return 0;
 }
 
@@ -184,7 +214,8 @@ static void t_permissions(void)
     ok &= vmtest_wait4(pid, &st, 0) == pid && st == 0;
     int64_t rfd = v_open("/p/closed/inner", FASTIX_O_RDONLY, 0); /* root may */
     ok &= rfd >= 0 && v_close(rfd) == 0;
-    ok &= v_unlink("/p/closed/inner") == 0 && v_rmdir("/p/closed") == 0 && v_unlink("/p/secret") == 0;
+    ok &=
+        v_unlink("/p/closed/inner") == 0 && v_rmdir("/p/closed") == 0 && v_unlink("/p/secret") == 0;
     ok &= v_rmdir("/p") == 0 && v_unlink("/tx/rootfile") == 0 && v_rmdir("/tx") == 0;
     ok &= v_same_counts(before, v_counts());
     vmtest_report("vfs_permissions_sticky_access_umask", ok);

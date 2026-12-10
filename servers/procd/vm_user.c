@@ -77,8 +77,8 @@ int vms_read(struct vmspace *vs, uint64_t addr, void *dst, size_t len)
             if ((v->flags & VMA_SHARED) && v->shm != NULL) {
                 struct rnode *sn = rtree_find(&v->shm->frames, v->shm_off + (page - v->node.start));
                 if (sn != NULL) {
-                    int err = frame_read(LIST_ENTRY(sn, struct shm_slot, node)->frame, off, to,
-                                         chunk);
+                    int err =
+                        frame_read(LIST_ENTRY(sn, struct shm_slot, node)->frame, off, to, chunk);
                     if (err != 0) {
                         return err;
                     }

@@ -36,10 +36,10 @@ struct elf64_phdr {
 _Static_assert(sizeof(struct elf64_ehdr) == 64, "ELF64 header is 64 bytes");
 _Static_assert(sizeof(struct elf64_phdr) == ELF64_PHDR_SIZE, "ELF64 program header size");
 
-#define ELF_CLASS64     2
-#define ELF_DATA2LSB    1
-#define ELF_VERSION     1
-#define ELF_PT_LOAD     1
+#define ELF_CLASS64  2
+#define ELF_DATA2LSB 1
+#define ELF_VERSION  1
+#define ELF_PT_LOAD  1
 
 static int img_read(const struct elf_image *img, uint64_t off, void *dst, size_t len)
 {
@@ -66,8 +66,7 @@ static int open_common(struct elf_image *img, const void *data, elf_read_fn read
         return -FASTIX_ENOEXEC;
     }
     if (eh.ident[0] != 0x7F || eh.ident[1] != 'E' || eh.ident[2] != 'L' || eh.ident[3] != 'F' ||
-        eh.ident[4] != ELF_CLASS64 || eh.ident[5] != ELF_DATA2LSB ||
-        eh.ident[6] != ELF_VERSION) {
+        eh.ident[4] != ELF_CLASS64 || eh.ident[5] != ELF_DATA2LSB || eh.ident[6] != ELF_VERSION) {
         return -FASTIX_ENOEXEC;
     }
     if ((eh.type != ELF_ET_EXEC && eh.type != ELF_ET_DYN) || eh.machine != machine ||

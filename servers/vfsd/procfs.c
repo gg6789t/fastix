@@ -60,26 +60,26 @@ struct proc_entry_spec {
 };
 
 static const struct proc_entry_spec root_entries[] = {
-    { "self",    4, PN_SELF,    FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
+    { "self", 4, PN_SELF, FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
     { "version", 7, PN_VERSION, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "uptime",  6, PN_UPTIME,  FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "mounts",  6, PN_MOUNTS,  FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "uptime", 6, PN_UPTIME, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "mounts", 6, PN_MOUNTS, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
     { "meminfo", 7, PN_MEMINFO, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
     { "cpuinfo", 7, PN_CPUINFO, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
     { "loadavg", 7, PN_LOADAVG, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "stat",    4, PN_STAT,    FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "kmsg",    4, PN_KMSG,    FASTIX_S_IFREG | 0400u, FASTIX_DT_REG },
+    { "stat", 4, PN_STAT, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "kmsg", 4, PN_KMSG, FASTIX_S_IFREG | 0400u, FASTIX_DT_REG },
 };
 
 static const struct proc_entry_spec pid_entries[] = {
-    { "stat",    4, PN_PID_STAT,    FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "status",  6, PN_PID_STATUS,  FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "stat", 4, PN_PID_STAT, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "status", 6, PN_PID_STATUS, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
     { "cmdline", 7, PN_PID_CMDLINE, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
     { "environ", 7, PN_PID_ENVIRON, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "maps",    4, PN_PID_MAPS,    FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
-    { "exe",     3, PN_PID_EXE,     FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
-    { "cwd",     3, PN_PID_CWD,     FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
-    { "fd",      2, PN_PID_FD_DIR,  FASTIX_S_IFDIR | 0555u, FASTIX_DT_DIR },
+    { "maps", 4, PN_PID_MAPS, FASTIX_S_IFREG | 0444u, FASTIX_DT_REG },
+    { "exe", 3, PN_PID_EXE, FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
+    { "cwd", 3, PN_PID_CWD, FASTIX_S_IFLNK | 0777u, FASTIX_DT_LNK },
+    { "fd", 2, PN_PID_FD_DIR, FASTIX_S_IFDIR | 0555u, FASTIX_DT_DIR },
 };
 
 #define N_ROOT_ENTRIES (sizeof(root_entries) / sizeof(root_entries[0]))
@@ -307,7 +307,8 @@ static size_t gen_mounts(struct sbuf *b)
         }
         const char *fstype = m->fs_type != NULL ? m->fs_type : "unknown";
         size_t plen = 0;
-        const char *mp = m->mountpoint == NULL ? "/" : vfs_dir_path(m->mountpoint, pbuf, sizeof(pbuf), &plen);
+        const char *mp =
+            m->mountpoint == NULL ? "/" : vfs_dir_path(m->mountpoint, pbuf, sizeof(pbuf), &plen);
         if (mp == NULL) {
             continue;
         }
@@ -472,7 +473,8 @@ static size_t generate_file(struct pnode *pn, struct sbuf *b)
     case PN_MEMINFO:
         return gen_meminfo(b);
     case PN_CPUINFO:
-        sb_str(b, "processor\t: 0\nBogoMIPS\t: 100.00\nFeatures\t: fp asimd\nCPU architecture: 8\n");
+        sb_str(b,
+               "processor\t: 0\nBogoMIPS\t: 100.00\nFeatures\t: fp asimd\nCPU architecture: 8\n");
         return b->len;
     case PN_LOADAVG: {
         uint64_t np = 1;
@@ -521,8 +523,8 @@ static int p_lookup_root(struct vnode *dir, const char *name, size_t len, struct
 {
     for (size_t i = 0; i < N_ROOT_ENTRIES; i++) {
         if (root_entries[i].len == len && memcmp(root_entries[i].name, name, len) == 0) {
-            *out = pnode_alloc(dir, dir->mnt, root_entries[i].kind, root_entries[i].mode, 0, -1, 0,
-                               0);
+            *out =
+                pnode_alloc(dir, dir->mnt, root_entries[i].kind, root_entries[i].mode, 0, -1, 0, 0);
             return *out != NULL ? 0 : -FASTIX_ENOMEM;
         }
     }
@@ -589,26 +591,43 @@ static int p_lookup(struct vnode *dir, const char *name, size_t len, struct vnod
 static int p_ro_create(struct vnode *dir, const char *name, size_t len, uint32_t mode,
                        const struct cred *cr, const char *target, size_t tlen, struct vnode **out)
 {
-    (void)dir; (void)name; (void)len; (void)mode; (void)cr; (void)target; (void)tlen; (void)out;
+    (void)dir;
+    (void)name;
+    (void)len;
+    (void)mode;
+    (void)cr;
+    (void)target;
+    (void)tlen;
+    (void)out;
     return -FASTIX_EROFS;
 }
 
 static int p_ro_link(struct vnode *dir, const char *name, size_t len, struct vnode *v)
 {
-    (void)dir; (void)name; (void)len; (void)v;
+    (void)dir;
+    (void)name;
+    (void)len;
+    (void)v;
     return -FASTIX_EROFS;
 }
 
 static int p_ro_unlink(struct vnode *dir, const char *name, size_t len)
 {
-    (void)dir; (void)name; (void)len;
+    (void)dir;
+    (void)name;
+    (void)len;
     return -FASTIX_EROFS;
 }
 
 static int p_ro_rename(struct vnode *odir, const char *oname, size_t olen, struct vnode *ndir,
                        const char *nname, size_t nlen)
 {
-    (void)odir; (void)oname; (void)olen; (void)ndir; (void)nname; (void)nlen;
+    (void)odir;
+    (void)oname;
+    (void)olen;
+    (void)ndir;
+    (void)nname;
+    (void)nlen;
     return -FASTIX_EROFS;
 }
 
@@ -662,13 +681,17 @@ static int64_t p_read(struct vnode *v, uint64_t off, void *buf, size_t len)
 
 static int64_t p_write(struct vnode *v, uint64_t off, const void *buf, size_t len)
 {
-    (void)v; (void)off; (void)buf; (void)len;
+    (void)v;
+    (void)off;
+    (void)buf;
+    (void)len;
     return -FASTIX_EROFS;
 }
 
 static int p_truncate(struct vnode *v, uint64_t size)
 {
-    (void)v; (void)size;
+    (void)v;
+    (void)size;
     return -FASTIX_EROFS;
 }
 

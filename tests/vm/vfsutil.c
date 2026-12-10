@@ -7,9 +7,9 @@
 
 #include "vfsutil.h"
 
-#define OFF_P1   0u      /* first path */
-#define OFF_P2   4096u   /* second path */
-#define OFF_DATA 8192u   /* data, stat buffers, ... */
+#define OFF_P1   0u    /* first path */
+#define OFF_P2   4096u /* second path */
+#define OFF_DATA 8192u /* data, stat buffers, ... */
 #define FDCWD    ((uint64_t)(int64_t)FASTIX_AT_FDCWD)
 
 static char *win(size_t off)

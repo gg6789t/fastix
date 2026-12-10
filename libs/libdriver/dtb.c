@@ -5,24 +5,23 @@
 #include <libdriver/dtb.h>
 
 /* FDT specification constants (Devicetree Specification v0.4, Section 5). */
-#define FDT_MAGIC        0xd00dfeedU
-#define FDT_HEADER_SIZE  40U
-#define FDT_MIN_VERSION  17U
-#define FDT_BEGIN_NODE   1U
-#define FDT_END_NODE     2U
-#define FDT_PROP         3U
-#define FDT_NOP          4U
-#define FDT_END          9U
+#define FDT_MAGIC       0xd00dfeedU
+#define FDT_HEADER_SIZE 40U
+#define FDT_MIN_VERSION 17U
+#define FDT_BEGIN_NODE  1U
+#define FDT_END_NODE    2U
+#define FDT_PROP        3U
+#define FDT_NOP         4U
+#define FDT_END         9U
 
-#define DTB_MAX_DEPTH    16U
-#define GIC_SPI_BASE     32U
-#define GIC_PPI_BASE     16U
-#define GIC_EDGE_MASK    0x3U
+#define DTB_MAX_DEPTH 16U
+#define GIC_SPI_BASE  32U
+#define GIC_PPI_BASE  16U
+#define GIC_EDGE_MASK 0x3U
 
 static uint32_t read_be32(const uint8_t *p)
 {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static bool str_eq(const char *a, const char *b)
@@ -86,8 +85,8 @@ static bool compat_list_contains(const uint8_t *data, uint32_t len, const char *
 }
 
 /* Advances past FDT_BEGIN_NODE name; writes NUL-terminated name and next offset. */
-static int parse_node_name(const uint8_t *sb, size_t slen, size_t pos,
-                           const char **name_out, size_t *next_out)
+static int parse_node_name(const uint8_t *sb, size_t slen, size_t pos, const char **name_out,
+                           size_t *next_out)
 {
     size_t i = pos;
     while (i < slen && sb[i] != '\0') {
@@ -106,8 +105,8 @@ static int parse_node_name(const uint8_t *sb, size_t slen, size_t pos,
 
 /* Parses an FDT_PROP payload starting right after the FDT_PROP token. */
 static int parse_prop(const struct dtb_view *v, const uint8_t *sb, size_t slen, size_t pos,
-                      const char **name_out, const uint8_t **data_out,
-                      uint32_t *len_out, size_t *next_out)
+                      const char **name_out, const uint8_t **data_out, uint32_t *len_out,
+                      size_t *next_out)
 {
     if (pos > slen || slen - pos < 8U) {
         return -FASTIX_EINVAL;
@@ -169,8 +168,8 @@ int dtb_validate(const void *dtb, size_t len, struct dtb_view *out)
     return 0;
 }
 
-int dtb_find_compat(const struct dtb_view *v, const char *compat,
-                    size_t start_off, struct dtb_node *out)
+int dtb_find_compat(const struct dtb_view *v, const char *compat, size_t start_off,
+                    struct dtb_node *out)
 {
     if (v == NULL || v->base == NULL || compat == NULL || out == NULL) {
         return -FASTIX_EINVAL;
@@ -247,12 +246,11 @@ int dtb_find_compat(const struct dtb_view *v, const char *compat,
     return -FASTIX_EINVAL;
 }
 
-int dtb_node_prop(const struct dtb_view *v, const struct dtb_node *n,
-                  const char *name, const void **data, uint32_t *len)
+int dtb_node_prop(const struct dtb_view *v, const struct dtb_node *n, const char *name,
+                  const void **data, uint32_t *len)
 {
-    if (v == NULL || v->base == NULL || n == NULL || name == NULL ||
-        data == NULL || len == NULL || n->props_off > v->size_struct ||
-        (n->props_off & 3U) != 0) {
+    if (v == NULL || v->base == NULL || n == NULL || name == NULL || data == NULL || len == NULL ||
+        n->props_off > v->size_struct || (n->props_off & 3U) != 0) {
         return -FASTIX_EINVAL;
     }
     const uint8_t *sb = v->base + v->off_struct;
@@ -288,8 +286,8 @@ int dtb_node_prop(const struct dtb_view *v, const struct dtb_node *n,
     return -FASTIX_EINVAL;
 }
 
-int dtb_node_u32(const struct dtb_view *v, const struct dtb_node *n,
-                 const char *name, uint32_t *out)
+int dtb_node_u32(const struct dtb_view *v, const struct dtb_node *n, const char *name,
+                 uint32_t *out)
 {
     if (out == NULL) {
         return -FASTIX_EINVAL;
@@ -316,8 +314,8 @@ static uint64_t read_cells(const uint8_t *p, uint32_t ncells)
     return val;
 }
 
-int dtb_node_reg(const struct dtb_view *v, const struct dtb_node *n,
-                 size_t index, uint64_t *base, uint64_t *size)
+int dtb_node_reg(const struct dtb_view *v, const struct dtb_node *n, size_t index, uint64_t *base,
+                 uint64_t *size)
 {
     if (n == NULL || base == NULL || size == NULL) {
         return -FASTIX_EINVAL;
@@ -345,8 +343,8 @@ int dtb_node_reg(const struct dtb_view *v, const struct dtb_node *n,
     return 0;
 }
 
-int dtb_node_irq(const struct dtb_view *v, const struct dtb_node *n,
-                 size_t index, struct dtb_irq *out)
+int dtb_node_irq(const struct dtb_view *v, const struct dtb_node *n, size_t index,
+                 struct dtb_irq *out)
 {
     if (n == NULL || out == NULL) {
         return -FASTIX_EINVAL;

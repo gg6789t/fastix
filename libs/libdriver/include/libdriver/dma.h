@@ -23,8 +23,8 @@ struct drv_dma_buf {
 
 /* Initializes *buf by querying frame's physical address from seL4.
  * size must be in [1, FASTIX_PAGE_SIZE]. Returns 0 or -FASTIX_EINVAL. */
-LIBOS_MUST_CHECK int drv_dma_init(struct drv_dma_buf *buf, seL4_CPtr frame,
-                                  void *vaddr, size_t size);
+LIBOS_MUST_CHECK int drv_dma_init(struct drv_dma_buf *buf, seL4_CPtr frame, void *vaddr,
+                                  size_t size);
 
 /* Flushes CPU writes in [off, off + len) out to RAM so the device sees them. */
 LIBOS_MUST_CHECK int drv_dma_to_device(const struct drv_dma_buf *buf, size_t off, size_t len);

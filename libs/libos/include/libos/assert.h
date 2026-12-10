@@ -11,11 +11,11 @@
 #define libos_assert(expr) assert(expr)
 #else
 void __assert_fail(const char *str, const char *file, int line, const char *function);
-#define libos_assert(expr) \
-    do { \
-        if (!(expr)) { \
+#define libos_assert(expr)                                      \
+    do {                                                        \
+        if (!(expr)) {                                          \
             __assert_fail(#expr, __FILE__, __LINE__, __func__); \
-        } \
+        }                                                       \
     } while (0)
 #endif
 

@@ -6,13 +6,13 @@
 #define FASTIX_PIPE_ABI_H
 
 /* Open / pipe2 / dup3 flags */
-#define FASTIX_O_NONBLOCK      0x00000800u /* 04000 octal */
-#define FASTIX_O_CLOEXEC       0x00080000u /* 02000000 octal */
+#define FASTIX_O_NONBLOCK 0x00000800u /* 04000 octal */
+#define FASTIX_O_CLOEXEC  0x00080000u /* 02000000 octal */
 
 /* eventfd2 flags */
-#define FASTIX_EFD_SEMAPHORE   0x00000001u
-#define FASTIX_EFD_NONBLOCK    FASTIX_O_NONBLOCK
-#define FASTIX_EFD_CLOEXEC     FASTIX_O_CLOEXEC
+#define FASTIX_EFD_SEMAPHORE 0x00000001u
+#define FASTIX_EFD_NONBLOCK  FASTIX_O_NONBLOCK
+#define FASTIX_EFD_CLOEXEC   FASTIX_O_CLOEXEC
 
 /* fcntl commands & flags */
 #define FASTIX_F_DUPFD         0
@@ -22,6 +22,6 @@
 #define FASTIX_F_SETFL         4
 #define FASTIX_F_DUPFD_CLOEXEC 1030
 
-#define FASTIX_FD_CLOEXEC      1u
+#define FASTIX_FD_CLOEXEC 1u
 
 #endif /* FASTIX_PIPE_ABI_H */

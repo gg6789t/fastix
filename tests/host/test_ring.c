@@ -14,9 +14,9 @@
 
 #include "rng.h"
 
-#define SEEDS     200
-#define OPS       600
-#define MAX_CAP   4096
+#define SEEDS   200
+#define OPS     600
+#define MAX_CAP 4096
 
 #define CHECK(cond)                                                                         \
     do {                                                                                    \

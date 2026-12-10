@@ -15,13 +15,13 @@
 #include <sel4/sel4.h>
 
 /* VirtIO block request types and status codes (VirtIO 1.2 Section 5.2.6). */
-#define VIRTIO_BLK_T_IN     0U
-#define VIRTIO_BLK_T_OUT    1U
-#define VIRTIO_BLK_S_OK     0U
+#define VIRTIO_BLK_T_IN  0U
+#define VIRTIO_BLK_T_OUT 1U
+#define VIRTIO_BLK_S_OK  0U
 
-#define SECTOR_WORDS        (FASTIX_BLK_SECTOR_SIZE / sizeof(uint64_t))
-#define REQ_HDR_OFF         VIRTIO_VQ_SCRATCH_OFF
-#define REQ_STATUS_OFF      (VIRTIO_VQ_SCRATCH_OFF + 64U)
+#define SECTOR_WORDS   (FASTIX_BLK_SECTOR_SIZE / sizeof(uint64_t))
+#define REQ_HDR_OFF    VIRTIO_VQ_SCRATCH_OFF
+#define REQ_STATUS_OFF (VIRTIO_VQ_SCRATCH_OFF + 64U)
 
 struct virtio_blk_req_hdr {
     uint32_t type;
@@ -151,8 +151,7 @@ _Noreturn void drv_main(const struct drv_bootinfo *bi)
     void *dma0 = (void *)(uintptr_t)DRV_VADDR_DMA_0;
     void *dma1 = (void *)(uintptr_t)DRV_VADDR_DMA_1;
 
-    init_err = virtio_init(&vdev, mmio, VIRTIO_DEV_BLK,
-                           DRV_CAP_DMA_FRAME_0, dma0,
+    init_err = virtio_init(&vdev, mmio, VIRTIO_DEV_BLK, DRV_CAP_DMA_FRAME_0, dma0,
                            DRV_CAP_IRQ_HANDLER, DRV_CAP_IRQ_NTFN);
     if (init_err == 0) {
         init_err = drv_dma_init(&data_dma, DRV_CAP_DMA_FRAME_1, dma1, FASTIX_PAGE_SIZE);

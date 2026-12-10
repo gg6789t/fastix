@@ -19,12 +19,12 @@
 #define SEEDS        200
 #define OPS          3000
 #define MAX_ROOTS    6
-#define ROOT_SLOTS   16                  /* slots [0, 16) hold root untypeds */
-#define MANAGED      4000                /* slots [16, 16 + MANAGED) for children */
+#define ROOT_SLOTS   16   /* slots [0, 16) hold root untypeds */
+#define MANAGED      4000 /* slots [16, 16 + MANAGED) for children */
 #define TOTAL_SLOTS  (ROOT_SLOTS + MANAGED)
 #define MAX_NODES    600
 #define NO_PARENT    UINT64_MAX
-#define INJECTED_ERR (-FASTIX_EIO)       /* distinguishes injected failures from real ENOMEM */
+#define INJECTED_ERR (-FASTIX_EIO) /* distinguishes injected failures from real ENOMEM */
 
 struct model_cap {
     bool live;
@@ -40,13 +40,13 @@ static unsigned split_fail_percent;
 static uint64_t seed;
 static int op;
 
-#define CHECK(cond) \
-    do { \
-        if (!(cond)) { \
-            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", \
-                    (unsigned long long)seed, op, #cond, __LINE__); \
-            exit(1); \
-        } \
+#define CHECK(cond)                                                                               \
+    do {                                                                                          \
+        if (!(cond)) {                                                                            \
+            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", (unsigned long long)seed, op, \
+                    #cond, __LINE__);                                                             \
+            exit(1);                                                                              \
+        }                                                                                         \
     } while (0)
 
 static int model_split(void *ctx, uint64_t parent, uint64_t slot, unsigned bits)
@@ -116,8 +116,7 @@ static void check_invariants(struct ut_buddy *ub, struct ut_block **used, int n_
     uint64_t free_bytes = 0, used_bytes = 0;
 
     for (int k = 0; k <= UT_MAX_BITS; k++) {
-        for (struct list_node *n = ub->free_list[k].next; n != &ub->free_list[k];
-             n = n->next) {
+        for (struct list_node *n = ub->free_list[k].next; n != &ub->free_list[k]; n = n->next) {
             const struct ut_block *b = LIST_ENTRY(n, struct ut_block, link);
             CHECK(b->state == UT_FREE && b->bits == k);
             check_block(b);

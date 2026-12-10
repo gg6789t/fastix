@@ -40,6 +40,7 @@ struct dev_spec {
     uint8_t dtype;
 };
 
+/* clang-format off */ /* hand-aligned table */
 static const struct dev_spec dev_specs[DEV_COUNT] = {
     [DEV_ROOT]    = { "",        0, FASTIX_S_IFDIR | 0755u,   0, 0, FASTIX_DT_DIR },
     [DEV_NULL]    = { "null",    4, FASTIX_S_IFCHR | 0666u,   1, 3, FASTIX_DT_CHR },
@@ -52,6 +53,7 @@ static const struct dev_spec dev_specs[DEV_COUNT] = {
     [DEV_PTS]     = { "pts",     3, FASTIX_S_IFDIR | 0755u,   0, 0, FASTIX_DT_DIR },
     [DEV_SHM]     = { "shm",     3, FASTIX_S_IFDIR | 01777u,  0, 0, FASTIX_DT_DIR },
 };
+/* clang-format on */
 
 struct dev_node {
     struct vnode v;
@@ -119,8 +121,8 @@ static int rng_hw_read(uint8_t *dst, size_t len)
             chunk = FASTIX_IPC_INLINE_DATA_MAX;
         }
         seL4_SetMR(0, chunk);
-        seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_RNG),
-                                         seL4_MessageInfo_new(RNG_OP_READ, 0, 0, 1));
+        seL4_MessageInfo_t r =
+            seL4_Call(drv_cptr(FASTIX_DRV_RNG), seL4_MessageInfo_new(RNG_OP_READ, 0, 0, 1));
         int64_t rc = (int64_t)seL4_GetMR(0);
         if (rc <= 0) {
             return done > 0 ? (int)done : (rc < 0 ? (int)rc : -FASTIX_EIO);
@@ -150,28 +152,48 @@ static uint32_t rotl32(uint32_t x, unsigned n)
 
 static void qr(uint32_t s[16], unsigned a, unsigned b, unsigned c, unsigned d)
 {
-    s[a] += s[b]; s[d] = rotl32(s[d] ^ s[a], 16);
-    s[c] += s[d]; s[b] = rotl32(s[b] ^ s[c], 12);
-    s[a] += s[b]; s[d] = rotl32(s[d] ^ s[a], 8);
-    s[c] += s[d]; s[b] = rotl32(s[b] ^ s[c], 7);
+    s[a] += s[b];
+    s[d] = rotl32(s[d] ^ s[a], 16);
+    s[c] += s[d];
+    s[b] = rotl32(s[b] ^ s[c], 12);
+    s[a] += s[b];
+    s[d] = rotl32(s[d] ^ s[a], 8);
+    s[c] += s[d];
+    s[b] = rotl32(s[b] ^ s[c], 7);
 }
 
 static void chacha20_block(uint8_t out[64])
 {
     uint32_t init[16] = {
-        0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u,
-        rng_key[0], rng_key[1], rng_key[2], rng_key[3],
-        rng_key[4], rng_key[5], rng_key[6], rng_key[7],
-        (uint32_t)rng_counter, (uint32_t)(rng_counter >> 32), 0, 0,
+        0x61707865u,
+        0x3320646eu,
+        0x79622d32u,
+        0x6b206574u,
+        rng_key[0],
+        rng_key[1],
+        rng_key[2],
+        rng_key[3],
+        rng_key[4],
+        rng_key[5],
+        rng_key[6],
+        rng_key[7],
+        (uint32_t)rng_counter,
+        (uint32_t)(rng_counter >> 32),
+        0,
+        0,
     };
     rng_counter++;
     uint32_t s[16];
     memcpy(s, init, sizeof(s));
     for (int i = 0; i < 10; i++) {
-        qr(s, 0, 4, 8, 12);  qr(s, 1, 5, 9, 13);
-        qr(s, 2, 6, 10, 14); qr(s, 3, 7, 11, 15);
-        qr(s, 0, 5, 10, 15); qr(s, 1, 6, 11, 12);
-        qr(s, 2, 7, 8, 13);  qr(s, 3, 4, 9, 14);
+        qr(s, 0, 4, 8, 12);
+        qr(s, 1, 5, 9, 13);
+        qr(s, 2, 6, 10, 14);
+        qr(s, 3, 7, 11, 15);
+        qr(s, 0, 5, 10, 15);
+        qr(s, 1, 6, 11, 12);
+        qr(s, 2, 7, 8, 13);
+        qr(s, 3, 4, 9, 14);
     }
     for (int i = 0; i < 16; i++) {
         s[i] += init[i];
@@ -260,8 +282,8 @@ static int64_t console_read(uint8_t *dst, size_t len)
     }
     size_t chunk = len < FASTIX_IPC_INLINE_DATA_MAX ? len : FASTIX_IPC_INLINE_DATA_MAX;
     seL4_SetMR(0, chunk);
-    seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_UART),
-                                     seL4_MessageInfo_new(UART_OP_READ, 0, 0, 1));
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_UART), seL4_MessageInfo_new(UART_OP_READ, 0, 0, 1));
     int64_t rc = (int64_t)seL4_GetMR(0);
     if (rc <= 0) {
         return rc;
@@ -291,8 +313,8 @@ static int blk_refresh_size(struct vnode *v)
     if (err != 0) {
         return err;
     }
-    seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_BLK),
-                                     seL4_MessageInfo_new(BLK_OP_INFO, 0, 0, 0));
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_INFO, 0, 0, 0));
     if ((int64_t)seL4_GetMR(0) != 0 || seL4_MessageInfo_get_length(r) < 3) {
         return -FASTIX_EIO;
     }
@@ -308,8 +330,8 @@ static int blk_refresh_size(struct vnode *v)
 static int blk_read_sector(uint64_t sector, uint8_t buf[SECTOR_SIZE])
 {
     seL4_SetMR(0, sector);
-    seL4_MessageInfo_t r = seL4_Call(drv_cptr(FASTIX_DRV_BLK),
-                                     seL4_MessageInfo_new(BLK_OP_READ, 0, 0, 1));
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_READ, 0, 0, 1));
     int64_t rc = (int64_t)seL4_GetMR(0);
     if (rc != 0) {
         return (int)rc;
@@ -429,26 +451,43 @@ static int d_lookup(struct vnode *dir, const char *name, size_t len, struct vnod
 static int d_ro_create(struct vnode *dir, const char *name, size_t len, uint32_t mode,
                        const struct cred *cr, const char *target, size_t tlen, struct vnode **out)
 {
-    (void)dir; (void)name; (void)len; (void)mode; (void)cr; (void)target; (void)tlen; (void)out;
+    (void)dir;
+    (void)name;
+    (void)len;
+    (void)mode;
+    (void)cr;
+    (void)target;
+    (void)tlen;
+    (void)out;
     return -FASTIX_EROFS;
 }
 
 static int d_ro_link(struct vnode *dir, const char *name, size_t len, struct vnode *v)
 {
-    (void)dir; (void)name; (void)len; (void)v;
+    (void)dir;
+    (void)name;
+    (void)len;
+    (void)v;
     return -FASTIX_EROFS;
 }
 
 static int d_ro_unlink(struct vnode *dir, const char *name, size_t len)
 {
-    (void)dir; (void)name; (void)len;
+    (void)dir;
+    (void)name;
+    (void)len;
     return -FASTIX_EROFS;
 }
 
 static int d_ro_rename(struct vnode *odir, const char *oname, size_t olen, struct vnode *ndir,
                        const char *nname, size_t nlen)
 {
-    (void)odir; (void)oname; (void)olen; (void)ndir; (void)nname; (void)nlen;
+    (void)odir;
+    (void)oname;
+    (void)olen;
+    (void)ndir;
+    (void)nname;
+    (void)nlen;
     return -FASTIX_EROFS;
 }
 
@@ -520,13 +559,17 @@ static int64_t d_write(struct vnode *v, uint64_t off, const void *buf, size_t le
 
 static int d_truncate(struct vnode *v, uint64_t size)
 {
-    (void)v; (void)size;
+    (void)v;
+    (void)size;
     return -FASTIX_EINVAL;
 }
 
 static int d_readlink(struct vnode *v, char *buf, size_t cap, size_t *len)
 {
-    (void)v; (void)buf; (void)cap; (void)len;
+    (void)v;
+    (void)buf;
+    (void)cap;
+    (void)len;
     return -FASTIX_EINVAL;
 }
 

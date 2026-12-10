@@ -73,7 +73,7 @@ struct fd_obj {
 static struct slab_cache fdobj_cache, pipe_cache, efd_cache;
 static struct fd_obj *objs[FASTIX_PROCD_MAX_FDOBJS]; /* index 0 is never used */
 static uint32_t next_obj = 1;
-static uint64_t pipe_slot_bits; /* 64 active pipe VA slots */
+static uint64_t pipe_slot_bits;      /* 64 active pipe VA slots */
 static uint8_t io_buf[IO_CHUNK_MAX]; /* single-threaded procd scratch copy buffer */
 
 void pipe_module_init(void)
@@ -196,7 +196,8 @@ static void pipe_send_sigpipe(struct thread *t)
 static void pipe_wake_readers(struct pipe_obj *po)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &po->rd_waiters) {
+    LIST_FOREACH_SAFE(n, tmp, &po->rd_waiters)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
         size_t chunk = t->io_len < IO_CHUNK_MAX ? (size_t)t->io_len : IO_CHUNK_MAX;
         bool need_notify = false;
@@ -217,7 +218,8 @@ static void pipe_wake_readers(struct pipe_obj *po)
 static void pipe_wake_writers(struct pipe_obj *po)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &po->wr_waiters) {
+    LIST_FOREACH_SAFE(n, tmp, &po->wr_waiters)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
         if (po->readers == 0) {
             list_remove(n);
@@ -261,7 +263,8 @@ static void pipe_wake_writers(struct pipe_obj *po)
 static void efd_wake_readers(struct eventfd_obj *efd)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &efd->rd_waiters) {
+    LIST_FOREACH_SAFE(n, tmp, &efd->rd_waiters)
+    {
         if (efd->counter == 0) {
             break;
         }
@@ -278,7 +281,8 @@ static void efd_wake_readers(struct eventfd_obj *efd)
 static void efd_wake_writers(struct eventfd_obj *efd)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, &efd->wr_waiters) {
+    LIST_FOREACH_SAFE(n, tmp, &efd->wr_waiters)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
         uint64_t add = t->io_efd_val;
         if (add > (UINT64_MAX - 1ULL) - efd->counter) {
@@ -366,8 +370,7 @@ void pipe_cancel_wait(struct thread *t)
 }
 
 /* Object behind fd for an I/O call, or NULL with *err set (-EBADF, or -ESTALEFD + *owner). */
-static struct fd_obj *obj_from_fd(const struct proc *p, int32_t fd, int64_t *err,
-                                  uint32_t *owner)
+static struct fd_obj *obj_from_fd(const struct proc *p, int32_t fd, int64_t *err, uint32_t *owner)
 {
     uint32_t word = vfslink_fd_word(p, fd);
     *owner = word >> FASTIX_FDEXP_OWNER_SHIFT;
@@ -412,8 +415,7 @@ static void fdobj_discard(struct fd_obj *o)
 /* Install flags for vfsd: access mode | O_NONBLOCK | O_CLOEXEC | object kind. */
 static uint32_t install_flags(uint32_t acc, uint32_t flags, uint32_t kind)
 {
-    return acc | (flags & (FASTIX_O_NONBLOCK | FASTIX_O_CLOEXEC)) |
-           (kind << FASTIX_VFS_KIND_SHIFT);
+    return acc | (flags & (FASTIX_O_NONBLOCK | FASTIX_O_CLOEXEC)) | (kind << FASTIX_VFS_KIND_SHIFT);
 }
 
 int pipe_sys_pipe2(struct thread *t, uint64_t fds_u, uint32_t flags)
@@ -465,7 +467,8 @@ int pipe_sys_eventfd2(struct thread *t, uint32_t initval, uint32_t flags)
     efd->counter = initval;
     list_init(&efd->rd_waiters);
     list_init(&efd->wr_waiters);
-    struct fd_obj *o = fdobj_new(FDOBJ_EVENTFD, flags & (FASTIX_EFD_NONBLOCK | FASTIX_EFD_SEMAPHORE));
+    struct fd_obj *o =
+        fdobj_new(FDOBJ_EVENTFD, flags & (FASTIX_EFD_NONBLOCK | FASTIX_EFD_SEMAPHORE));
     if (o == NULL) {
         slab_free(&efd_cache, efd);
         return -FASTIX_ENOMEM;

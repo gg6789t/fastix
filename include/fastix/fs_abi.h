@@ -12,18 +12,18 @@
 #include <fastix/time_abi.h>
 
 /* open flags (AArch64 octal values) */
-#define FASTIX_O_RDONLY     0x0000u
-#define FASTIX_O_WRONLY     0x0001u
-#define FASTIX_O_RDWR       0x0002u
-#define FASTIX_O_ACCMODE    0x0003u
-#define FASTIX_O_CREAT      0x0040u /* 0100 */
-#define FASTIX_O_EXCL       0x0080u /* 0200 */
-#define FASTIX_O_NOCTTY     0x0100u /* 0400 */
-#define FASTIX_O_TRUNC      0x0200u /* 01000 */
-#define FASTIX_O_APPEND     0x0400u /* 02000 */
-#define FASTIX_O_DIRECTORY  0x4000u /* 040000 */
-#define FASTIX_O_NOFOLLOW   0x8000u /* 0100000 */
-#define FASTIX_O_LARGEFILE  0x20000u /* 0400000, accepted and ignored (64-bit offsets) */
+#define FASTIX_O_RDONLY    0x0000u
+#define FASTIX_O_WRONLY    0x0001u
+#define FASTIX_O_RDWR      0x0002u
+#define FASTIX_O_ACCMODE   0x0003u
+#define FASTIX_O_CREAT     0x0040u  /* 0100 */
+#define FASTIX_O_EXCL      0x0080u  /* 0200 */
+#define FASTIX_O_NOCTTY    0x0100u  /* 0400 */
+#define FASTIX_O_TRUNC     0x0200u  /* 01000 */
+#define FASTIX_O_APPEND    0x0400u  /* 02000 */
+#define FASTIX_O_DIRECTORY 0x4000u  /* 040000 */
+#define FASTIX_O_NOFOLLOW  0x8000u  /* 0100000 */
+#define FASTIX_O_LARGEFILE 0x20000u /* 0400000, accepted and ignored (64-bit offsets) */
 
 /* *at() */
 #define FASTIX_AT_FDCWD            (-100)
@@ -48,16 +48,16 @@
 #define FASTIX_RENAME_NOREPLACE 1u
 
 /* File type and permission bits (st_mode) */
-#define FASTIX_S_IFMT   0170000u
-#define FASTIX_S_IFIFO  0010000u
-#define FASTIX_S_IFCHR  0020000u
-#define FASTIX_S_IFDIR  0040000u
-#define FASTIX_S_IFBLK  0060000u
-#define FASTIX_S_IFREG  0100000u
-#define FASTIX_S_IFLNK  0120000u
-#define FASTIX_S_ISUID  04000u
-#define FASTIX_S_ISGID  02000u
-#define FASTIX_S_ISVTX  01000u
+#define FASTIX_S_IFMT    0170000u
+#define FASTIX_S_IFIFO   0010000u
+#define FASTIX_S_IFCHR   0020000u
+#define FASTIX_S_IFDIR   0040000u
+#define FASTIX_S_IFBLK   0060000u
+#define FASTIX_S_IFREG   0100000u
+#define FASTIX_S_IFLNK   0120000u
+#define FASTIX_S_ISUID   04000u
+#define FASTIX_S_ISGID   02000u
+#define FASTIX_S_ISVTX   01000u
 #define FASTIX_S_IALLUGO 07777u /* all permission + set-id + sticky bits */
 
 /* getdents64 d_type */

@@ -103,8 +103,8 @@ static int ensure_parent(struct vnode *root, const char *path, size_t len, struc
         struct vnode *child = NULL;
         int err = cur->ops->lookup(cur, path + start, clen, &child);
         if (err == -FASTIX_ENOENT) {
-            err = cur->ops->create(cur, path + start, clen, FASTIX_S_IFDIR | 0755u, &root_cr,
-                                   NULL, 0, &child);
+            err = cur->ops->create(cur, path + start, clen, FASTIX_S_IFDIR | 0755u, &root_cr, NULL,
+                                   0, &child);
         }
         vnode_put(cur);
         if (err != 0) {
@@ -144,8 +144,7 @@ static int unpack_entry(struct unpack_ctx *ctx, struct vnode *root, const struct
     if (err != 0 || dir == NULL) {
         return err;
     }
-    if ((leaf_len == 1 && leaf[0] == '.') ||
-        (leaf_len == 2 && leaf[0] == '.' && leaf[1] == '.')) {
+    if ((leaf_len == 1 && leaf[0] == '.') || (leaf_len == 2 && leaf[0] == '.' && leaf[1] == '.')) {
         vnode_put(dir);
         return 0;
     }

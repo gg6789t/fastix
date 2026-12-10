@@ -23,8 +23,8 @@ struct radix_node;
 struct radix_tree {
     struct radix_node *root;
     struct slab_cache *node_cache; /* shared node cache, objects of radix_node_size() */
-    unsigned height; /* 0 when empty, 1..RADIX_MAX_HEIGHT otherwise */
-    uint64_t count;  /* live entries */
+    unsigned height;               /* 0 when empty, 1..RADIX_MAX_HEIGHT otherwise */
+    uint64_t count;                /* live entries */
 };
 
 /* Object size for the node cache passed to radix_init. */

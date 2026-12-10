@@ -135,7 +135,7 @@ static void t_pipe_basic(void)
 /* ---- 2. Pipe throughput (4 MB) & 4-writer atomic 4 KB PIPE_BUF stress ---- */
 
 #define ATOMIC_WRITERS 4
-#define ATOMIC_CHUNKS  64 /* 4 * 64 * 4096 = 1 MB total */
+#define ATOMIC_CHUNKS  64   /* 4 * 64 * 4096 = 1 MB total */
 #define ODD_READ       1000 /* reader piece size (not a divisor of PIPE_BUF) */
 #define W_STACK_SIZE   16384
 
@@ -306,8 +306,7 @@ static int run_eventfd_once(void)
     ok &= sys_close(efd) == 0;
 
     /* C. EFD_SEMAPHORE decrements by 1 per read */
-    efd = (int32_t)fastix_sys2(FASTIX_SYS_eventfd2, 3,
-                               FASTIX_EFD_SEMAPHORE | FASTIX_EFD_NONBLOCK);
+    efd = (int32_t)fastix_sys2(FASTIX_SYS_eventfd2, 3, FASTIX_EFD_SEMAPHORE | FASTIX_EFD_NONBLOCK);
     ok &= efd >= 0;
     for (int i = 0; i < 3; i++) {
         val = 0;

@@ -1,0 +1,46 @@
+# .clang-format - Fastix C code style (FORMAT.md section 2). Applied to all Fastix-authored
+# C code, never to third_party/. Check with `tools/check.sh --quick`, fix with
+# `tools/format.sh`.
+Language: Cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+UseTab: Never
+ColumnLimit: 100
+
+# Function opening brace on its own line; every other brace on the same line.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterStruct: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeElse: false
+  BeforeWhile: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: false
+InsertBraces: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+
+PointerAlignment: Right
+SpaceAfterCStyleCast: false
+IndentCaseLabels: false
+AlignTrailingComments: true
+AlignConsecutiveMacros: AcrossComments
+AlignEscapedNewlines: Left
+AlignAfterOpenBracket: Align
+BinPackArguments: true
+BinPackParameters: true
+Cpp11BracedListStyle: false
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: false
+ReflowComments: false
+
+# Includes: keep each group as written (FORMAT.md 2.3 explains the order).
+SortIncludes: Never

@@ -14,7 +14,7 @@
 
 struct fastix_vdso_data {
     _Atomic uint32_t seq;
-    uint32_t shift;              /* ns = mono_base_ns + ((counter - counter_base) * mult >> shift) */
+    uint32_t shift; /* ns = mono_base_ns + ((counter - counter_base) * mult >> shift) */
     uint64_t mult;
     uint64_t counter_base;
     uint64_t mono_base_ns;

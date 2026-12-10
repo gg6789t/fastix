@@ -16,13 +16,12 @@
 
 #define DRV_STACK_PAGES (FASTIX_DRV_STACK_SIZE / FASTIX_PAGE_SIZE)
 
-static int map_into_drv(struct drv_inst *d, seL4_CPtr frame, uint64_t vaddr,
-                        bool writable, bool exec, bool is_mmio)
+static int map_into_drv(struct drv_inst *d, seL4_CPtr frame, uint64_t vaddr, bool writable,
+                        bool exec, bool is_mmio)
 {
     for (int lvl = 0; lvl <= ARCH_PT_LEVELS; lvl++) {
-        seL4_Error err = is_mmio
-            ? arch_map_mmio_page(frame, d->vspace.cap, vaddr)
-            : arch_map_page(frame, d->vspace.cap, vaddr, writable, exec);
+        seL4_Error err = is_mmio ? arch_map_mmio_page(frame, d->vspace.cap, vaddr)
+                                 : arch_map_page(frame, d->vspace.cap, vaddr, writable, exec);
         if (err == seL4_NoError) {
             return 0;
         }
@@ -55,8 +54,7 @@ static int mint_cap_to_drv(struct drv_inst *d, seL4_CPtr dst_slot, seL4_CPtr src
                            seL4_CapRights_t rights, seL4_Word badge)
 {
     seL4_Error err = seL4_CNode_Mint(d->cnode.cap, dst_slot, FASTIX_DRV_CNODE_BITS,
-                                     DEVD_CAP_SELF_CNODE, src_cap, seL4_WordBits,
-                                     rights, badge);
+                                     DEVD_CAP_SELF_CNODE, src_cap, seL4_WordBits, rights, badge);
     return err == seL4_NoError ? 0 : -FASTIX_EINVAL;
 }
 
@@ -103,8 +101,8 @@ static int load_drv_elf(struct drv_inst *d, const struct drv_image *img, uint64_
             continue;
         }
         uint64_t start_pg = seg.vaddr & ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
-        uint64_t end_pg = (seg.vaddr + seg.memsz + FASTIX_PAGE_SIZE - 1U) &
-                          ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
+        uint64_t end_pg =
+            (seg.vaddr + seg.memsz + FASTIX_PAGE_SIZE - 1U) & ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
         bool writable = (seg.flags & ELF_PF_W) != 0;
         bool exec = (seg.flags & ELF_PF_X) != 0;
 
@@ -121,9 +119,8 @@ static int load_drv_elf(struct drv_inst *d, const struct drv_image *img, uint64_
 
             uint64_t file_end = seg.vaddr + seg.filesz;
             uint64_t copy_lo = va > seg.vaddr ? va : seg.vaddr;
-            uint64_t copy_hi = (va + FASTIX_PAGE_SIZE) < file_end
-                                   ? (va + FASTIX_PAGE_SIZE)
-                                   : file_end;
+            uint64_t copy_hi =
+                (va + FASTIX_PAGE_SIZE) < file_end ? (va + FASTIX_PAGE_SIZE) : file_end;
             if (copy_hi > copy_lo) {
                 size_t dst_off = (size_t)(copy_lo - va);
                 size_t src_off = (size_t)(seg.offset + (copy_lo - seg.vaddr));
@@ -243,9 +240,8 @@ static int drv_build_and_run(struct drv_inst *d)
         if ((err = dslot_get(&tmp_mmio)) != 0) {
             goto fail;
         }
-        if (seL4_CNode_Copy(DEVD_CAP_SELF_CNODE, tmp_mmio, seL4_WordBits,
-                            DEVD_CAP_SELF_CNODE, d->mmio_master_cap, seL4_WordBits,
-                            seL4_AllRights) != seL4_NoError) {
+        if (seL4_CNode_Copy(DEVD_CAP_SELF_CNODE, tmp_mmio, seL4_WordBits, DEVD_CAP_SELF_CNODE,
+                            d->mmio_master_cap, seL4_WordBits, seL4_AllRights) != seL4_NoError) {
             dslot_put(tmp_mmio);
             err = -FASTIX_EINVAL;
             goto fail;
@@ -276,9 +272,8 @@ static int drv_build_and_run(struct drv_inst *d)
         if ((err = dslot_get(&tmp_dma)) != 0) {
             goto fail;
         }
-        if (seL4_CNode_Copy(DEVD_CAP_SELF_CNODE, tmp_dma, seL4_WordBits,
-                            DEVD_CAP_SELF_CNODE, d->dma[i].cap, seL4_WordBits,
-                            seL4_AllRights) != seL4_NoError) {
+        if (seL4_CNode_Copy(DEVD_CAP_SELF_CNODE, tmp_dma, seL4_WordBits, DEVD_CAP_SELF_CNODE,
+                            d->dma[i].cap, seL4_WordBits, seL4_AllRights) != seL4_NoError) {
             dslot_put(tmp_dma);
             err = -FASTIX_EINVAL;
             goto fail;
@@ -288,8 +283,8 @@ static int drv_build_and_run(struct drv_inst *d)
             (void)dslot_delete_and_put(tmp_dma);
             goto fail;
         }
-        if (seL4_CNode_Move(d->cnode.cap, cslot, FASTIX_DRV_CNODE_BITS,
-                            DEVD_CAP_SELF_CNODE, tmp_dma, seL4_WordBits) != seL4_NoError) {
+        if (seL4_CNode_Move(d->cnode.cap, cslot, FASTIX_DRV_CNODE_BITS, DEVD_CAP_SELF_CNODE,
+                            tmp_dma, seL4_WordBits) != seL4_NoError) {
             (void)dslot_delete_and_put(tmp_dma);
             err = -FASTIX_EINVAL;
             goto fail;
@@ -304,13 +299,16 @@ static int drv_build_and_run(struct drv_inst *d)
     }
     if (d->spec.has_irq) {
         if ((err = dkobj_alloc(seL4_NotificationObject, 0, &d->irq_ntfn)) != 0 ||
-            (err = mint_cap_to_drv(d, DRV_CAP_IRQ_NTFN, d->irq_ntfn.cap, seL4_AllRights, 1U)) != 0 ||
-            (err = copy_cap_to_drv(d, DRV_CAP_IRQ_HANDLER, d->irq_master_cap, seL4_AllRights)) != 0) {
+            (err = mint_cap_to_drv(d, DRV_CAP_IRQ_NTFN, d->irq_ntfn.cap, seL4_AllRights, 1U)) !=
+                0 ||
+            (err = copy_cap_to_drv(d, DRV_CAP_IRQ_HANDLER, d->irq_master_cap, seL4_AllRights)) !=
+                0) {
             goto fail;
         }
     }
     if (d->spec.grant_rtc_procd) {
-        if ((err = copy_cap_to_drv(d, DRV_CAP_PROCD_EP, DEVD_CAP_RTC_PROCD_EP, seL4_AllRights)) != 0) {
+        if ((err = copy_cap_to_drv(d, DRV_CAP_PROCD_EP, DEVD_CAP_RTC_PROCD_EP, seL4_AllRights)) !=
+            0) {
             goto fail;
         }
     }
@@ -320,9 +318,9 @@ static int drv_build_and_run(struct drv_inst *d)
         goto fail;
     }
     uint64_t fbadge = (DEVD_BADGE_FAULT << DEVD_BADGE_TYPE_SHIFT) | (uint64_t)d->spec.kind;
-    if (seL4_CNode_Mint(DEVD_CAP_SELF_CNODE, d->fault_ep_badged, seL4_WordBits,
-                        DEVD_CAP_SELF_CNODE, DEVD_CAP_SERVICE_EP, seL4_WordBits,
-                        seL4_AllRights, fbadge) != seL4_NoError) {
+    if (seL4_CNode_Mint(DEVD_CAP_SELF_CNODE, d->fault_ep_badged, seL4_WordBits, DEVD_CAP_SELF_CNODE,
+                        DEVD_CAP_SERVICE_EP, seL4_WordBits, seL4_AllRights,
+                        fbadge) != seL4_NoError) {
         dslot_put(d->fault_ep_badged);
         d->fault_ep_badged = seL4_CapNull;
         err = -FASTIX_EINVAL;
@@ -331,13 +329,13 @@ static int drv_build_and_run(struct drv_inst *d)
 
     /* Configure TCB, SchedContext, optional bound IRQ notification, and registers. */
     seL4_Word guard = seL4_CNode_CapData_new(0, seL4_WordBits - FASTIX_DRV_CNODE_BITS).words[0];
-    if (seL4_TCB_Configure(d->tcb.cap, d->cnode.cap, guard, d->vspace.cap, 0,
-                           DRV_VADDR_IPCBUF, d->ipcbuf.cap) != seL4_NoError ||
+    if (seL4_TCB_Configure(d->tcb.cap, d->cnode.cap, guard, d->vspace.cap, 0, DRV_VADDR_IPCBUF,
+                           d->ipcbuf.cap) != seL4_NoError ||
         seL4_SchedControl_ConfigureFlags(DEVD_CAP_SCHED_CONTROL, d->sc.cap,
                                          FASTIX_DEFAULT_TIMESLICE_US, FASTIX_DEFAULT_TIMESLICE_US,
                                          0, 0, 0) != seL4_NoError ||
-        seL4_TCB_SetSchedParams(d->tcb.cap, DEVD_CAP_SELF_TCB, 0,
-                                FASTIX_DRV_PRIO, d->sc.cap, d->fault_ep_badged) != seL4_NoError) {
+        seL4_TCB_SetSchedParams(d->tcb.cap, DEVD_CAP_SELF_TCB, 0, FASTIX_DRV_PRIO, d->sc.cap,
+                                d->fault_ep_badged) != seL4_NoError) {
         err = -FASTIX_EINVAL;
         goto fail;
     }
@@ -382,9 +380,8 @@ int drv_start_first(struct drv_inst *d)
             return err;
         }
         seL4_Error se = seL4_IRQControl_GetTrigger(DEVD_CAP_IRQ_CONTROL, d->spec.irq_num,
-                                                   d->spec.irq_edge ? 1U : 0U,
-                                                   DEVD_CAP_SELF_CNODE, d->irq_master_cap,
-                                                   seL4_WordBits);
+                                                   d->spec.irq_edge ? 1U : 0U, DEVD_CAP_SELF_CNODE,
+                                                   d->irq_master_cap, seL4_WordBits);
         if (se != seL4_NoError) {
             dslot_put(d->irq_master_cap);
             d->irq_master_cap = seL4_CapNull;

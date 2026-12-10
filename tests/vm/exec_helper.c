@@ -59,8 +59,12 @@ static int run_check(uint64_t *sp)
         return 1;
     }
     if (str_eq(argv[1], "check_exec")) {
-        if (argc != 3 || !str_eq(argv[2], "arg2")) return 2;
-        if (envp[0] == 0 || !str_eq(envp[0], "FOO=bar") || envp[1] != 0) return 3;
+        if (argc != 3 || !str_eq(argv[2], "arg2")) {
+            return 2;
+        }
+        if (envp[0] == 0 || !str_eq(envp[0], "FOO=bar") || envp[1] != 0) {
+            return 3;
+        }
         if (info->uid != 1000 || info->euid != 1001 || info->gid != 2000 || info->egid != 2001) {
             return 4;
         }
@@ -71,37 +75,71 @@ static int run_check(uint64_t *sp)
         return 77;
     }
     if (str_eq(argv[1], "-flag1")) {
-        if (argc != 4) return 10;
-        if (!str_eq(argv[0], "/bin/exec_helper")) return 11;
-        if (!str_eq(argv[2], "/bin/sh_basic")) return 12;
-        if (!str_eq(argv[3], "userarg")) return 13;
+        if (argc != 4) {
+            return 10;
+        }
+        if (!str_eq(argv[0], "/bin/exec_helper")) {
+            return 11;
+        }
+        if (!str_eq(argv[2], "/bin/sh_basic")) {
+            return 12;
+        }
+        if (!str_eq(argv[3], "userarg")) {
+            return 13;
+        }
         return 88;
     }
     if (str_eq(argv[1], "a4")) {
-        if (argc != 7) return 20;
-        if (!str_eq(argv[0], "/bin/exec_helper")) return 21;
-        if (!str_eq(argv[2], "/bin/sh_chain4")) return 22;
-        if (!str_eq(argv[3], "/bin/sh_chain3")) return 23;
-        if (!str_eq(argv[4], "/bin/sh_chain2")) return 24;
-        if (!str_eq(argv[5], "/bin/sh_chain1")) return 25;
-        if (!str_eq(argv[6], "end")) return 26;
+        if (argc != 7) {
+            return 20;
+        }
+        if (!str_eq(argv[0], "/bin/exec_helper")) {
+            return 21;
+        }
+        if (!str_eq(argv[2], "/bin/sh_chain4")) {
+            return 22;
+        }
+        if (!str_eq(argv[3], "/bin/sh_chain3")) {
+            return 23;
+        }
+        if (!str_eq(argv[4], "/bin/sh_chain2")) {
+            return 24;
+        }
+        if (!str_eq(argv[5], "/bin/sh_chain1")) {
+            return 25;
+        }
+        if (!str_eq(argv[6], "end")) {
+            return 26;
+        }
         return 89;
     }
     if (str_eq(argv[1], "check_spawn")) {
-        if (argc != 3) return 30;
-        if (envp[0] == 0 || !str_eq(envp[0], "SPAWN=ok") || envp[1] != 0) return 31;
+        if (argc != 3) {
+            return 30;
+        }
+        if (envp[0] == 0 || !str_eq(envp[0], "SPAWN=ok") || envp[1] != 0) {
+            return 31;
+        }
         uint32_t want_pgid = str_eq(argv[2], "self") ? info->pid : parse_u32(argv[2]);
-        if (info->pgid != want_pgid) return 32;
-        if (fastix_sys1(FASTIX_SYS_getpgid, 0) != (int64_t)want_pgid) return 33;
+        if (info->pgid != want_pgid) {
+            return 32;
+        }
+        if (fastix_sys1(FASTIX_SYS_getpgid, 0) != (int64_t)want_pgid) {
+            return 33;
+        }
         return 90;
     }
     if (str_eq(argv[1], "check_big")) {
         uint64_t n = 0;
         for (; envp[n] != 0; n++) {
             for (int i = 0; i < 99; i++) {
-                if (envp[n][i] != 'E') return 94;
+                if (envp[n][i] != 'E') {
+                    return 94;
+                }
             }
-            if (envp[n][99] != '\0') return 95;
+            if (envp[n][99] != '\0') {
+                return 95;
+            }
         }
         return n == 1000 ? 93 : 96;
     }
@@ -109,23 +147,39 @@ static int run_check(uint64_t *sp)
         return 91;
     }
     if (str_eq(argv[1], "check_fds")) { /* argv[2] must still be open, argv[3] closed */
-        if (argc != 4) return 40;
-        if (fastix_vfs3(FASTIX_SYS_fcntl, parse_u32(argv[2]), FASTIX_F_GETFD, 0) < 0) return 41;
+        if (argc != 4) {
+            return 40;
+        }
+        if (fastix_vfs3(FASTIX_SYS_fcntl, parse_u32(argv[2]), FASTIX_F_GETFD, 0) < 0) {
+            return 41;
+        }
         if (fastix_vfs3(FASTIX_SYS_fcntl, parse_u32(argv[3]), FASTIX_F_GETFD, 0) != -FASTIX_EBADF) {
             return 42;
         }
         return 92;
     }
     if (str_eq(argv[1], "check_dyn")) {
-        if (argc != 4) return 45;
-        if (!str_eq(argv[0], "/bin/exec_helper")) return 46;
-        if (!str_eq(argv[2], "./dyn_sh")) return 47;
-        if (!str_eq(argv[3], "ok")) return 48;
+        if (argc != 4) {
+            return 45;
+        }
+        if (!str_eq(argv[0], "/bin/exec_helper")) {
+            return 46;
+        }
+        if (!str_eq(argv[2], "./dyn_sh")) {
+            return 47;
+        }
+        if (!str_eq(argv[3], "ok")) {
+            return 48;
+        }
         return 95;
     }
     if (str_eq(argv[1], "check_suid")) {
-        if (info->uid != 1000 || info->euid != 0) return 51;
-        if (aux_get(aux, FASTIX_AT_SECURE) != 1) return 52;
+        if (info->uid != 1000 || info->euid != 0) {
+            return 51;
+        }
+        if (aux_get(aux, FASTIX_AT_SECURE) != 1) {
+            return 52;
+        }
         return 96;
     }
     return 50;

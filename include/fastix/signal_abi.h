@@ -6,44 +6,44 @@
 #ifndef FASTIX_SIGNAL_ABI_H
 #define FASTIX_SIGNAL_ABI_H
 
-#define FASTIX_SIGHUP     1
-#define FASTIX_SIGINT     2
-#define FASTIX_SIGQUIT    3
-#define FASTIX_SIGILL     4
-#define FASTIX_SIGTRAP    5
-#define FASTIX_SIGABRT    6
-#define FASTIX_SIGBUS     7
-#define FASTIX_SIGFPE     8
-#define FASTIX_SIGKILL    9
-#define FASTIX_SIGUSR1    10
-#define FASTIX_SIGSEGV    11
-#define FASTIX_SIGUSR2    12
-#define FASTIX_SIGPIPE    13
-#define FASTIX_SIGALRM    14
-#define FASTIX_SIGTERM    15
-#define FASTIX_SIGSTKFLT  16
-#define FASTIX_SIGCHLD    17
-#define FASTIX_SIGCONT    18
-#define FASTIX_SIGSTOP    19
-#define FASTIX_SIGTSTP    20
-#define FASTIX_SIGTTIN    21
-#define FASTIX_SIGTTOU    22
-#define FASTIX_SIGURG     23
-#define FASTIX_SIGXCPU    24
-#define FASTIX_SIGXFSZ    25
-#define FASTIX_SIGVTALRM  26
-#define FASTIX_SIGPROF    27
-#define FASTIX_SIGWINCH   28
-#define FASTIX_SIGIO      29
-#define FASTIX_SIGPWR     30
-#define FASTIX_SIGSYS     31
-#define FASTIX_SIGRTMIN   32
-#define FASTIX_SIGRTMAX   64
-#define FASTIX_NSIG       65  /* signals 1..64 */
+#define FASTIX_SIGHUP    1
+#define FASTIX_SIGINT    2
+#define FASTIX_SIGQUIT   3
+#define FASTIX_SIGILL    4
+#define FASTIX_SIGTRAP   5
+#define FASTIX_SIGABRT   6
+#define FASTIX_SIGBUS    7
+#define FASTIX_SIGFPE    8
+#define FASTIX_SIGKILL   9
+#define FASTIX_SIGUSR1   10
+#define FASTIX_SIGSEGV   11
+#define FASTIX_SIGUSR2   12
+#define FASTIX_SIGPIPE   13
+#define FASTIX_SIGALRM   14
+#define FASTIX_SIGTERM   15
+#define FASTIX_SIGSTKFLT 16
+#define FASTIX_SIGCHLD   17
+#define FASTIX_SIGCONT   18
+#define FASTIX_SIGSTOP   19
+#define FASTIX_SIGTSTP   20
+#define FASTIX_SIGTTIN   21
+#define FASTIX_SIGTTOU   22
+#define FASTIX_SIGURG    23
+#define FASTIX_SIGXCPU   24
+#define FASTIX_SIGXFSZ   25
+#define FASTIX_SIGVTALRM 26
+#define FASTIX_SIGPROF   27
+#define FASTIX_SIGWINCH  28
+#define FASTIX_SIGIO     29
+#define FASTIX_SIGPWR    30
+#define FASTIX_SIGSYS    31
+#define FASTIX_SIGRTMIN  32
+#define FASTIX_SIGRTMAX  64
+#define FASTIX_NSIG      65 /* signals 1..64 */
 
 /* Special handler values */
-#define FASTIX_SIG_DFL    0ULL
-#define FASTIX_SIG_IGN    1ULL
+#define FASTIX_SIG_DFL 0ULL
+#define FASTIX_SIG_IGN 1ULL
 
 /* sigaction flags (match musl <signal.h>) */
 #define FASTIX_SA_NOCLDSTOP 0x00000001ULL
@@ -55,26 +55,26 @@
 #define FASTIX_SA_RESETHAND 0x80000000ULL
 
 /* sigprocmask how values */
-#define FASTIX_SIG_BLOCK    0
-#define FASTIX_SIG_UNBLOCK  1
-#define FASTIX_SIG_SETMASK  2
+#define FASTIX_SIG_BLOCK   0
+#define FASTIX_SIG_UNBLOCK 1
+#define FASTIX_SIG_SETMASK 2
 
 /* sigaltstack flags & minimum size */
-#define FASTIX_SS_ONSTACK   1
-#define FASTIX_SS_DISABLE   2
-#define FASTIX_MINSIGSTKSZ  2048
+#define FASTIX_SS_ONSTACK  1
+#define FASTIX_SS_DISABLE  2
+#define FASTIX_MINSIGSTKSZ 2048
 
 /* si_code values */
-#define FASTIX_SI_USER      0
-#define FASTIX_SI_QUEUE     (-1)
-#define FASTIX_SI_TIMER     (-2)
-#define FASTIX_SI_TKILL     (-6)
+#define FASTIX_SI_USER  0
+#define FASTIX_SI_QUEUE (-1)
+#define FASTIX_SI_TIMER (-2)
+#define FASTIX_SI_TKILL (-6)
 
-#define FASTIX_ILL_ILLOPC   1
-#define FASTIX_SEGV_MAPERR  1  /* address not mapped */
-#define FASTIX_SEGV_ACCERR  2  /* mapped, but access not allowed */
-#define FASTIX_BUS_ADRALN   1
-#define FASTIX_BUS_ADRERR   2
+#define FASTIX_ILL_ILLOPC  1
+#define FASTIX_SEGV_MAPERR 1 /* address not mapped */
+#define FASTIX_SEGV_ACCERR 2 /* mapped, but access not allowed */
+#define FASTIX_BUS_ADRALN  1
+#define FASTIX_BUS_ADRERR  2
 
 #define FASTIX_CLD_EXITED    1
 #define FASTIX_CLD_KILLED    2
@@ -86,7 +86,7 @@
 #define FASTIX_W_SIGNALED(sig)   ((sig) & 0x7f)
 #define FASTIX_W_STOPPED(sig)    ((((sig) & 0xff) << 8) | 0x7f)
 #define FASTIX_W_CONTINUED       0xffff
-#define FASTIX_W_TERMSIG(st)     ((st) & 0x7f)          /* 0 if it exited normally */
+#define FASTIX_W_TERMSIG(st)     ((st) & 0x7f) /* 0 if it exited normally */
 #define FASTIX_W_EXITCODE(st)    (((st) >> 8) & 0xff)
 #define FASTIX_W_IFSTOPPED(st)   (((st) & 0xff) == 0x7f)
 #define FASTIX_W_STOPSIG(st)     (((st) >> 8) & 0xff)
@@ -102,7 +102,7 @@
 #define FASTIX_SIGFRAME_MAGIC     0x465853494746524DULL
 
 /* seL4_MessageInfo word for FASTIX_SYS_rt_sigreturn (label=85, length=1). */
-#define FASTIX_SIGRETURN_MSGINFO  ((85 << 12) | 1)
+#define FASTIX_SIGRETURN_MSGINFO ((85 << 12) | 1)
 
 #ifndef __ASSEMBLER__
 
@@ -179,12 +179,15 @@ static inline uint64_t fastix_sig_bit(int sig)
 _Static_assert(offsetof(struct fastix_sigframe, procd_ep) == FASTIX_SIGFRAME_EP_OFF,
                "sigframe procd_ep offset mismatch");
 _Static_assert(offsetof(struct fastix_sigframe, uc) +
-                   offsetof(struct fastix_ucontext, uc_mcontext) +
-                   offsetof(struct fastix_sigcontext, fpu) == FASTIX_SIGFRAME_FPU_OFF,
+                       offsetof(struct fastix_ucontext, uc_mcontext) +
+                       offsetof(struct fastix_sigcontext, fpu) ==
+                   FASTIX_SIGFRAME_FPU_OFF,
                "sigframe FPU offset mismatch");
 _Static_assert((FASTIX_SIGFRAME_FPU_OFF & 15) == 0, "FPU state must be 16-byte aligned");
-_Static_assert(offsetof(struct fastix_fpu_state, fpsr) == FASTIX_FPU_FPSR_OFF, "fpsr offset mismatch");
-_Static_assert(offsetof(struct fastix_fpu_state, fpcr) == FASTIX_FPU_FPCR_OFF, "fpcr offset mismatch");
+_Static_assert(offsetof(struct fastix_fpu_state, fpsr) == FASTIX_FPU_FPSR_OFF,
+               "fpsr offset mismatch");
+_Static_assert(offsetof(struct fastix_fpu_state, fpcr) == FASTIX_FPU_FPCR_OFF,
+               "fpcr offset mismatch");
 
 #endif /* !__ASSEMBLER__ */
 

@@ -32,8 +32,8 @@ static int heap_get_page(void *ctx, void **page)
     if (err != 0) {
         return err;
     }
-    err = vm_map_cap(seL4_CapInitThreadVSpace, frame.cap, heap_next, true, false, heap_keep_pt,
-                     NULL);
+    err =
+        vm_map_cap(seL4_CapInitThreadVSpace, frame.cap, heap_next, true, false, heap_keep_pt, NULL);
     if (err != 0) {
         kobj_free(&frame);
         return err;

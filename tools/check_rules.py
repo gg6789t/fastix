@@ -148,6 +148,18 @@ def check_fastix_defines(allow, errors):
                               "include/fastix/ (single source of truth)")
 
 
+def check_format(errors):
+    """All Fastix C code matches .clang-format (fix with tools/format.sh)."""
+    files = fastix_files((".c", ".h"))
+    out = subprocess.run([os.path.join(LLVM_BIN, "clang-format"), "--dry-run", *files],
+                         cwd=ROOT, capture_output=True, text=True, check=False).stderr
+    bad = sorted(set(re.findall(r"^(\S+?):\d+:\d+: warning: code should be clang-formatted",
+                                out, flags=re.M)))
+    for path in bad:
+        errors.append(f"{os.path.relpath(path, ROOT) if os.path.isabs(path) else path}: "
+                      "not formatted (run tools/format.sh)")
+
+
 def check_todo(errors):
     for path in fastix_files((".c", ".h", ".S", ".py", ".sh")):
         if path == "tools/check_rules.py":
@@ -256,6 +268,7 @@ def main():
     allow, errors, report = Allow(), [], []
     check_function_and_file_length(allow, errors)
     check_file_headers(errors)
+    check_format(errors)
     check_includes(allow, errors)
     check_arch_code(allow, errors)
     check_fastix_defines(allow, errors)

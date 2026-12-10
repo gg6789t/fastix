@@ -36,17 +36,17 @@ struct vma {
 };
 
 struct page {
-    struct rnode node;    /* one page */
+    struct rnode node; /* one page */
     struct frame *frame;
-    seL4_CPtr cap;        /* this address space's copy of the frame cap */
-    bool mapped;          /* hardware mapping state, so changes are only made when needed */
+    seL4_CPtr cap; /* this address space's copy of the frame cap */
+    bool mapped;   /* hardware mapping state, so changes are only made when needed */
     bool writable;
     bool exec;
 };
 
 struct vmspace {
-    uint32_t refs;        /* processes sharing this address space (normal = 1, vfork = 2) */
-    struct kobj root;     /* the seL4 VSpace object */
+    uint32_t refs;    /* processes sharing this address space (normal = 1, vfork = 2) */
+    struct kobj root; /* the seL4 VSpace object */
     struct rtree vmas;
     struct rtree pages;
     struct list_node pts; /* page tables (struct pt_rec) */
@@ -119,7 +119,6 @@ void vms_remove_special(struct vmspace *vs, uint64_t addr, uint64_t len);
 LIBOS_MUST_CHECK int vms_shm_new(struct anon_shm **out);
 void vms_shm_get(struct anon_shm *s);
 void vms_shm_put(struct anon_shm *s); /* frees the object and its frames at 0 refs */
-
 
 struct vm_stats vms_stats(void);
 

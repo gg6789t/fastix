@@ -10,7 +10,7 @@
 #include "frame.h"
 #include "heap.h"
 
-#define SCRATCH_PAGES   2
+#define SCRATCH_PAGES    2
 #define FRAMES_PER_CHUNK (1u << (FASTIX_FRAME_CHUNK_BITS - FASTIX_PAGE_SHIFT))
 
 static struct slab_cache frame_cache;

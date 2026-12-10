@@ -14,19 +14,19 @@
 #include "vmspace.h"
 
 struct load_args {
-    const void *elf;          /* ELF image in procd memory, or NULL when using src_vs */
-    struct vmspace *src_vs;   /* vmspace holding ELF bytes at src_base when elf == NULL */
+    const void *elf;        /* ELF image in procd memory, or NULL when using src_vs */
+    struct vmspace *src_vs; /* vmspace holding ELF bytes at src_base when elf == NULL */
     uint64_t src_base;
     size_t elf_size;
-    const char *const *argv;  /* NULL-terminated */
-    const char *const *envp;  /* NULL-terminated */
-    uint64_t random_seed;     /* source for the 16 AT_RANDOM bytes */
+    const char *const *argv; /* NULL-terminated */
+    const char *const *envp; /* NULL-terminated */
+    uint64_t random_seed;    /* source for the 16 AT_RANDOM bytes */
     uint32_t uid;
     uint32_t euid;
     uint32_t gid;
     uint32_t egid;
-    uint32_t secure;          /* AT_SECURE (1 when setuid/setgid changed credentials) */
-    uint64_t vdso_ehdr;       /* AT_SYSINFO_EHDR (0 if none) */
+    uint32_t secure;    /* AT_SECURE (1 when setuid/setgid changed credentials) */
+    uint64_t vdso_ehdr; /* AT_SYSINFO_EHDR (0 if none) */
 };
 
 /* Returns 0 with the entry point and initial stack pointer, or -errno

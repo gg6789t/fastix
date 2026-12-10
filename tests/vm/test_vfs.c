@@ -112,7 +112,8 @@ static void t_dirs(void)
     ok &= v_rename("/d/a", "/d/c", 0) == 0 && v_stat("/d/a", &st, 0) == -FASTIX_ENOENT &&
           v_stat("/d/c", &st, 0) == 0 && (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFDIR;
     ok &= v_rename("/d/c", "/d/c/x", 0) == -FASTIX_EINVAL;
-    ok &= v_rename("/d/f", "/d/b", 0) == -FASTIX_EISDIR && v_rename("/d/b", "/d/f", 0) == -FASTIX_ENOTDIR;
+    ok &= v_rename("/d/f", "/d/b", 0) == -FASTIX_EISDIR &&
+          v_rename("/d/b", "/d/f", 0) == -FASTIX_ENOTDIR;
     ok &= v_put_file("/d/g", "1", 0644) == 0 && v_rename("/d/g", "/d/f", 0) == 0;
     int64_t fd = v_open("/d/f", FASTIX_O_RDONLY, 0);
     ok &= v_read(fd, buf, 2) == 2 && buf[0] == '1' && v_close(fd) == 0;
@@ -120,9 +121,9 @@ static void t_dirs(void)
     ok &= v_rename("/d/f", "/d/b", FASTIX_RENAME_NOREPLACE) == -FASTIX_EEXIST;
     ok &= v_rename("/d/f", "/d/f", 0) == 0 && v_stat("/d/f", &st, 0) == 0;
     ok &= v_mkdir("/d/e", 0755) == 0 && v_rename("/d/c", "/d/e", 0) == 0; /* over empty dir */
-    ok &= v_stat("/d", &st, 0) == 0 && st.st_nlink == 4; /* ".", "..", b, e */
-    ok &= v_unlink("/d/f") == 0 && v_rmdir("/d/b") == 0 && v_rmdir("/d/e") == 0 &&
-          v_rmdir("/d") == 0;
+    ok &= v_stat("/d", &st, 0) == 0 && st.st_nlink == 4;                  /* ".", "..", b, e */
+    ok &=
+        v_unlink("/d/f") == 0 && v_rmdir("/d/b") == 0 && v_rmdir("/d/e") == 0 && v_rmdir("/d") == 0;
     ok &= v_same_counts(before, v_counts());
     vmtest_report("vfs_dirs_getdents_rename_rmdir", ok);
 }
@@ -133,31 +134,12 @@ static void two_digits(char *p, int n)
     p[1] = (char)('0' + n % 10);
 }
 
-static void t_links(void)
+/* Chain /s/c00 -> c01 -> ... -> c40 -> file: 40 symlinks are fine, 41 are too many. */
+static int symlink_chain_limit(void)
 {
-    struct vfs_counts before = v_counts();
     struct fastix_stat st;
-    char buf[64];
-    int ok = v_mkdir("/s", 0755) == 0 && v_put_file("/s/file", "abc", 0644) == 0;
-    ok &= v_symlink("file", "/s/l1") == 0 && v_readlink("/s/l1", buf, sizeof(buf)) == 4 &&
-          memcmp(buf, "file", 4) == 0;
-    ok &= v_stat("/s/l1", &st, 0) == 0 && st.st_size == 4 && (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFREG;
-    ok &= v_stat("/s/l1", &st, FASTIX_AT_SYMLINK_NOFOLLOW) == 0 &&
-          (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFLNK;
-    ok &= v_readlink("/s/file", buf, 8) == -FASTIX_EINVAL;
-    ok &= v_open("/s/l1", FASTIX_O_RDONLY | FASTIX_O_NOFOLLOW, 0) == -FASTIX_ELOOP;
-    ok &= v_symlink("loop2", "/s/loop1") == 0 && v_symlink("loop1", "/s/loop2") == 0;
-    ok &= v_open("/s/loop1", FASTIX_O_RDONLY, 0) == -FASTIX_ELOOP &&
-          v_stat("/s/loop1/x", &st, 0) == -FASTIX_ELOOP;
-    /* A dangling symlink with O_CREAT creates its target; O_EXCL does not follow it. */
-    ok &= v_symlink("newt", "/s/dang") == 0 &&
-          v_open("/s/dang", FASTIX_O_CREAT | FASTIX_O_EXCL | FASTIX_O_WRONLY, 0644) == -FASTIX_EEXIST;
-    int64_t fd = v_open("/s/dang", FASTIX_O_CREAT | FASTIX_O_WRONLY, 0644);
-    ok &= fd >= 0 && v_close(fd) == 0 && v_stat("/s/newt", &st, 0) == 0;
-    ok &= v_symlink("/s", "/s/dl") == 0 && v_stat("/s/dl/file", &st, 0) == 0 &&
-          v_stat("/s/dl/", &st, 0) == 0 && (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFDIR;
-    /* Chain c00 -> c01 -> ... -> c40 -> file: 40 symlinks are fine, 41 are too many. */
     char name[] = "/s/c00", target[] = "c00";
+    int ok = 1;
     for (int i = 40; i >= 0; i--) {
         two_digits(name + 4, i);
         two_digits(target + 1, i + 1);
@@ -168,9 +150,39 @@ static void t_links(void)
         two_digits(name + 4, i);
         ok &= v_unlink(name) == 0;
     }
+    return ok;
+}
+
+static void t_links(void)
+{
+    struct vfs_counts before = v_counts();
+    struct fastix_stat st;
+    char buf[64];
+    int ok = v_mkdir("/s", 0755) == 0 && v_put_file("/s/file", "abc", 0644) == 0;
+    ok &= v_symlink("file", "/s/l1") == 0 && v_readlink("/s/l1", buf, sizeof(buf)) == 4 &&
+          memcmp(buf, "file", 4) == 0;
+    ok &= v_stat("/s/l1", &st, 0) == 0 && st.st_size == 4 &&
+          (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFREG;
+    ok &= v_stat("/s/l1", &st, FASTIX_AT_SYMLINK_NOFOLLOW) == 0 &&
+          (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFLNK;
+    ok &= v_readlink("/s/file", buf, 8) == -FASTIX_EINVAL;
+    ok &= v_open("/s/l1", FASTIX_O_RDONLY | FASTIX_O_NOFOLLOW, 0) == -FASTIX_ELOOP;
+    ok &= v_symlink("loop2", "/s/loop1") == 0 && v_symlink("loop1", "/s/loop2") == 0;
+    ok &= v_open("/s/loop1", FASTIX_O_RDONLY, 0) == -FASTIX_ELOOP &&
+          v_stat("/s/loop1/x", &st, 0) == -FASTIX_ELOOP;
+    /* A dangling symlink with O_CREAT creates its target; O_EXCL does not follow it. */
+    ok &=
+        v_symlink("newt", "/s/dang") == 0 &&
+        v_open("/s/dang", FASTIX_O_CREAT | FASTIX_O_EXCL | FASTIX_O_WRONLY, 0644) == -FASTIX_EEXIST;
+    int64_t fd = v_open("/s/dang", FASTIX_O_CREAT | FASTIX_O_WRONLY, 0644);
+    ok &= fd >= 0 && v_close(fd) == 0 && v_stat("/s/newt", &st, 0) == 0;
+    ok &= v_symlink("/s", "/s/dl") == 0 && v_stat("/s/dl/file", &st, 0) == 0 &&
+          v_stat("/s/dl/", &st, 0) == 0 && (st.st_mode & FASTIX_S_IFMT) == FASTIX_S_IFDIR;
+    ok &= symlink_chain_limit();
     /* Hard links; an unlinked file stays usable while open and is freed on the last close. */
     ok &= v_link("/s/file", "/s/hard") == 0 && v_stat("/s/hard", &st, 0) == 0 && st.st_nlink == 2;
-    ok &= v_link("/s", "/s/dirlink") == -FASTIX_EPERM && v_link("/s/file", "/s/hard") == -FASTIX_EEXIST;
+    ok &= v_link("/s", "/s/dirlink") == -FASTIX_EPERM &&
+          v_link("/s/file", "/s/hard") == -FASTIX_EEXIST;
     ok &= v_unlink("/s/file") == 0 && v_stat("/s/hard", &st, 0) == 0 && st.st_nlink == 1;
     fd = v_open("/s/hard", FASTIX_O_RDWR, 0);
     uint64_t nodes_open = v_counts().nodes;

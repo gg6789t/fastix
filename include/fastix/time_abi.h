@@ -7,18 +7,18 @@
 
 #include <stdint.h>
 
-#define FASTIX_TIMER_ABSTIME      1
+#define FASTIX_TIMER_ABSTIME 1
 
-#define FASTIX_ITIMER_REAL        0
-#define FASTIX_ITIMER_VIRTUAL     1
-#define FASTIX_ITIMER_PROF        2
+#define FASTIX_ITIMER_REAL    0
+#define FASTIX_ITIMER_VIRTUAL 1
+#define FASTIX_ITIMER_PROF    2
 
-#define FASTIX_SIGEV_SIGNAL       0
-#define FASTIX_SIGEV_NONE         1
+#define FASTIX_SIGEV_SIGNAL 0
+#define FASTIX_SIGEV_NONE   1
 
 #define FASTIX_MAX_TIMERS_PER_PROC 32
-#define FASTIX_NSEC_PER_SEC       1000000000ULL
-#define FASTIX_USEC_PER_SEC       1000000ULL
+#define FASTIX_NSEC_PER_SEC        1000000000ULL
+#define FASTIX_USEC_PER_SEC        1000000ULL
 
 struct fastix_timespec {
     int64_t tv_sec;

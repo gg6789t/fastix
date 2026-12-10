@@ -48,8 +48,8 @@ LIBOS_MUST_CHECK int dtb_validate(const void *dtb, size_t len, struct dtb_view *
  * string list contains compat. Pass start_off = 0 for the first call and
  * node.next_off on subsequent calls to iterate all matching nodes.
  * Returns 0, -FASTIX_ENOENT (no more matches), or -FASTIX_EINVAL (corrupt DTB). */
-LIBOS_MUST_CHECK int dtb_find_compat(const struct dtb_view *v, const char *compat,
-                                     size_t start_off, struct dtb_node *out);
+LIBOS_MUST_CHECK int dtb_find_compat(const struct dtb_view *v, const char *compat, size_t start_off,
+                                     struct dtb_node *out);
 
 /* Looks up property name on node n (not its children).
  * On success writes *data and *len and returns 0.
@@ -63,12 +63,12 @@ LIBOS_MUST_CHECK int dtb_node_u32(const struct dtb_view *v, const struct dtb_nod
 
 /* Reads entry index from node n's "reg" property using its parent's cell counts.
  * Returns 0, -FASTIX_ENOENT if index is out of range, or -FASTIX_EINVAL. */
-LIBOS_MUST_CHECK int dtb_node_reg(const struct dtb_view *v, const struct dtb_node *n,
-                                  size_t index, uint64_t *base, uint64_t *size);
+LIBOS_MUST_CHECK int dtb_node_reg(const struct dtb_view *v, const struct dtb_node *n, size_t index,
+                                  uint64_t *base, uint64_t *size);
 
 /* Reads entry index from node n's 3-cell ARM GIC "interrupts" property.
  * Returns 0, -FASTIX_ENOENT if index is out of range, or -FASTIX_EINVAL. */
-LIBOS_MUST_CHECK int dtb_node_irq(const struct dtb_view *v, const struct dtb_node *n,
-                                  size_t index, struct dtb_irq *out);
+LIBOS_MUST_CHECK int dtb_node_irq(const struct dtb_view *v, const struct dtb_node *n, size_t index,
+                                  struct dtb_irq *out);
 
 #endif /* LIBDRIVER_DTB_H */

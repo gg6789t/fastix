@@ -81,7 +81,8 @@ static bool dir_has(const char *path, const char *want)
         }
         size_t off = 0;
         while (off < (size_t)n) {
-            const struct fastix_dirent64 *d = (const struct fastix_dirent64 *)(const void *)(buf + off);
+            const struct fastix_dirent64 *d =
+                (const struct fastix_dirent64 *)(const void *)(buf + off);
             if (slen(d->d_name) == wlen && memcmp(d->d_name, want, wlen) == 0) {
                 found = true;
             }
@@ -144,18 +145,19 @@ static void t_cpiofs_initramfs(void)
 
     /* Programs and isolated driver ELFs were unpacked from initramfs.cpio. */
     static const char *const elfs[] = {
-        "/bin/vmtest",
-        "/bin/hello_static",
-        "/bin/hello_pie",
-        "/bin/exec_helper",
-        "/lib/drivers/uart_pl011",
-        "/lib/drivers/virtio_blk",
+        "/bin/vmtest",      "/bin/hello_static",       "/bin/hello_pie",
+        "/bin/exec_helper", "/lib/drivers/uart_pl011", "/lib/drivers/virtio_blk",
     };
     for (size_t i = 0; i < sizeof(elfs) / sizeof(elfs[0]) && ok; i++) {
         int64_t fd = v_open(elfs[i], FASTIX_O_RDONLY, 0);
         uint8_t magic[4] = { 0 };
         ok &= fd >= 0 && v_fstat(fd, &st) == 0 && (st.st_mode & 0777u) == 0755u &&
-              v_read(fd, magic, 4) == 4 && memcmp(magic, "\x7f" "ELF", 4) == 0 && v_close(fd) == 0;
+              v_read(fd, magic, 4) == 4 &&
+              memcmp(magic,
+                     "\x7f"
+                     "ELF",
+                     4) == 0 &&
+              v_close(fd) == 0;
     }
 
     /* Symlink /bin/hello_link -> hello_static unpacked cleanly. */
@@ -268,8 +270,8 @@ static void t_devfs_chars(void)
     /* Directory listing of /dev. */
     int ok = dir_has("/dev", "null") && dir_has("/dev", "zero") && dir_has("/dev", "full") &&
              dir_has("/dev", "random") && dir_has("/dev", "urandom") &&
-             dir_has("/dev", "console") && dir_has("/dev", "vda") &&
-             dir_has("/dev", "pts") && dir_has("/dev", "shm");
+             dir_has("/dev", "console") && dir_has("/dev", "vda") && dir_has("/dev", "pts") &&
+             dir_has("/dev", "shm");
 
     /* /dev/null */
     int64_t fd = v_open("/dev/null", FASTIX_O_RDWR | FASTIX_O_TRUNC, 0);
@@ -281,8 +283,8 @@ static void t_devfs_chars(void)
     /* /dev/zero */
     fd = v_open("/dev/zero", FASTIX_O_RDWR, 0);
     memset(buf, 0xAA, 64);
-    ok &= fd >= 0 && v_read(fd, buf, 64) == 64 && all_zero(buf, 64) &&
-          v_write(fd, "abc", 3) == 3 && v_close(fd) == 0;
+    ok &= fd >= 0 && v_read(fd, buf, 64) == 64 && all_zero(buf, 64) && v_write(fd, "abc", 3) == 3 &&
+          v_close(fd) == 0;
 
     /* /dev/full */
     fd = v_open("/dev/full", FASTIX_O_RDWR, 0);
@@ -391,8 +393,7 @@ static int run_procfs_once(void)
     ok &= n == 1 && linkbuf[0] == '1';
     n = read_all("/proc/self/status", buf, sizeof(buf));
     ok &= n > 0 && str_contains(buf, (size_t)n, "Name:\tvmtest") &&
-          str_contains(buf, (size_t)n, "Pid:\t1\n") &&
-          str_contains(buf, (size_t)n, "PPid:\t0\n");
+          str_contains(buf, (size_t)n, "Pid:\t1\n") && str_contains(buf, (size_t)n, "PPid:\t0\n");
     n = read_all("/proc/self/stat", buf, sizeof(buf));
     ok &= n > 0 && str_contains(buf, (size_t)n, "1 (vmtest)");
     n = v_readlink("/proc/self/exe", linkbuf, sizeof(linkbuf) - 1);
@@ -404,9 +405,9 @@ static int run_procfs_once(void)
     ok &= n == 4 && memcmp(linkbuf, "/tmp", 4) == 0 && v_chdir("/") == 0;
 
     /* /proc/self/maps reflects live mmap / munmap. */
-    int64_t mapped = fastix_sys6(FASTIX_SYS_mmap, 0, FASTIX_PAGE_SIZE,
-                                 FASTIX_PROT_READ | FASTIX_PROT_WRITE,
-                                 FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS, (uint64_t)-1, 0);
+    int64_t mapped =
+        fastix_sys6(FASTIX_SYS_mmap, 0, FASTIX_PAGE_SIZE, FASTIX_PROT_READ | FASTIX_PROT_WRITE,
+                    FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS, (uint64_t)-1, 0);
     char hex_addr[13];
     u2hex12(hex_addr, (uint64_t)mapped);
     n = read_all("/proc/self/maps", buf, sizeof(buf));
@@ -439,8 +440,8 @@ static int run_procfs_once(void)
     u2dec(cpid_s, (uint64_t)cpid);
     join_path(cstat_path, "/proc/", cpid_s, "/status");
     join_path(want_pid, "Pid:\t", cpid_s, "\n");
-    ok &= cpid > 0 && dir_has("/proc", "self") && dir_has("/proc", "1") &&
-          dir_has("/proc", "2") && dir_has("/proc", cpid_s);
+    ok &= cpid > 0 && dir_has("/proc", "self") && dir_has("/proc", "1") && dir_has("/proc", "2") &&
+          dir_has("/proc", cpid_s);
     n = read_all(cstat_path, buf, sizeof(buf));
     ok &= n > 0 && str_contains(buf, (size_t)n, want_pid) &&
           str_contains(buf, (size_t)n, "PPid:\t1\n");

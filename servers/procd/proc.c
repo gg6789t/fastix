@@ -28,7 +28,7 @@
 #include "vdso.h"
 
 /* Endpoint rights for clients: send, and receive a reply. */
-#define DEFAULT_UMASK    022
+#define DEFAULT_UMASK 022
 
 static struct slab_cache proc_cache;
 static struct slab_cache thread_cache;
@@ -78,7 +78,8 @@ struct thread *proc_thread_alloc(void)
 struct thread *proc_find_thread(struct proc *p, uint32_t tid)
 {
     struct list_node *n;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (!t->exited && t->tid == tid) {
             return t;
@@ -119,7 +120,8 @@ struct thread *proc_thread_from_badge(uint64_t badge)
     }
     uint32_t slot = fastix_badge_tid_slot(badge);
     struct list_node *n;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (!t->exited && t->tid_slot == slot) {
             return t;
@@ -303,9 +305,9 @@ int proc_build_thread_objs(struct proc *p, struct thread *t, struct vmspace *vs,
     if (err != 0) {
         return err;
     }
-    err = kobj_sel4_err(seL4_SchedControl_ConfigureFlags(
-        sched_control, t->sc.cap, FASTIX_DEFAULT_TIMESLICE_US, FASTIX_DEFAULT_TIMESLICE_US, 0, 0,
-        0));
+    err = kobj_sel4_err(seL4_SchedControl_ConfigureFlags(sched_control, t->sc.cap,
+                                                         FASTIX_DEFAULT_TIMESLICE_US,
+                                                         FASTIX_DEFAULT_TIMESLICE_US, 0, 0, 0));
     if (err != 0) {
         return err;
     }
@@ -394,8 +396,7 @@ int proc_create_empty(struct proc *parent, uint32_t ppid, struct proc **out)
         return err;
     }
     if ((err = vms_create(&p->vs)) == 0 && (err = vms_shm_new(&p->iowin)) == 0 &&
-        (err = build_base_caps(p, 0)) == 0 &&
-        (err = frame_new(&p->main_thread->ipcbuf)) == 0 &&
+        (err = build_base_caps(p, 0)) == 0 && (err = frame_new(&p->main_thread->ipcbuf)) == 0 &&
         (err = proc_map_special_pages(p, p->vs, p->main_thread->ipcbuf)) == 0 &&
         (err = proc_build_thread_objs(p, p->main_thread, p->vs, FASTIX_IPCBUF_BASE)) == 0) {
         *out = p;
@@ -427,8 +428,7 @@ int proc_spawn(const struct load_args *la, uint32_t ppid, struct proc **out)
     args.egid = p->egid;
     args.vdso_ehdr = FASTIX_VDSO_CODE_ADDR;
     if ((err = loader_load(p->vs, &args, &entry, &sp)) == 0) {
-        proc_set_exec_meta(p, la->argv != NULL && la->argv[0] != NULL ? la->argv[0] : "",
-                           la->argv);
+        proc_set_exec_meta(p, la->argv != NULL && la->argv[0] != NULL ? la->argv[0] : "", la->argv);
         if (p->pid == 1) {
             err = devboot_install_devd_ep(p);
         }
@@ -493,8 +493,8 @@ int proc_vfork(struct thread *caller, struct reply_obj *parent_reply, struct pro
         sig_thread_init(p->main_thread, caller);
         frame_get(caller->ipcbuf);
         p->main_thread->ipcbuf = caller->ipcbuf;
-        uint64_t ipcbuf_vaddr = FASTIX_IPCBUF_BASE +
-                                (uint64_t)caller->tid_slot * FASTIX_IPCBUF_STRIDE;
+        uint64_t ipcbuf_vaddr =
+            FASTIX_IPCBUF_BASE + (uint64_t)caller->tid_slot * FASTIX_IPCBUF_STRIDE;
         err = proc_build_thread_objs(p, p->main_thread, p->vs, ipcbuf_vaddr);
     }
     if (err == 0) {
@@ -527,7 +527,8 @@ void proc_vfork_wake_parent(struct proc *child)
         return;
     }
     struct list_node *n;
-    LIST_FOREACH(n, &parent->threads) {
+    LIST_FOREACH(n, &parent->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (t->park_kind == PARK_VFORK && t->park_reply != NULL) {
             uint64_t mr[1] = { child->pid };
@@ -568,8 +569,8 @@ static bool child_matches_wait(const struct proc *parent, const struct proc *c, 
 int proc_wait(struct proc *p, int32_t pid, uint64_t options, uint32_t *child_pid, int *status,
               uint32_t *child_uid)
 {
-    uint64_t allowed = FASTIX_WNOHANG | FASTIX_WUNTRACED | FASTIX_WCONTINUED | FASTIX_WEXITED |
-                       FASTIX_WNOWAIT;
+    uint64_t allowed =
+        FASTIX_WNOHANG | FASTIX_WUNTRACED | FASTIX_WCONTINUED | FASTIX_WEXITED | FASTIX_WNOWAIT;
     if ((options & ~allowed) != 0) {
         return -FASTIX_EINVAL;
     }
@@ -644,10 +645,10 @@ void proc_wake_waiter(struct proc *parent)
         return;
     }
     struct list_node *n;
-    LIST_FOREACH(n, &parent->threads) {
+    LIST_FOREACH(n, &parent->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
-        if ((t->park_kind != PARK_WAIT4 && t->park_kind != PARK_WAITID) ||
-            t->park_reply == NULL) {
+        if ((t->park_kind != PARK_WAIT4 && t->park_kind != PARK_WAITID) || t->park_reply == NULL) {
             continue;
         }
         uint32_t child_pid = 0, child_uid = 0;
@@ -691,7 +692,8 @@ void proc_exit(struct proc *p, int status)
     uint32_t ppid = p->ppid;
     /* Run robust futex cleanup for any live threads before tearing down the address space. */
     struct list_node *tn;
-    LIST_FOREACH(tn, &p->threads) {
+    LIST_FOREACH(tn, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(tn, struct thread, link);
         if (!t->exited) {
             futex_exit_robust_list(t);
@@ -786,5 +788,3 @@ uint64_t proc_total_ram(void)
 {
     return total_ram_bytes;
 }
-
-

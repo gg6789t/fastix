@@ -25,13 +25,13 @@
 static uint64_t seed;
 static int op;
 
-#define CHECK(cond) \
-    do { \
-        if (!(cond)) { \
-            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", \
-                    (unsigned long long)seed, op, #cond, __LINE__); \
-            exit(1); \
-        } \
+#define CHECK(cond)                                                                               \
+    do {                                                                                          \
+        if (!(cond)) {                                                                            \
+            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", (unsigned long long)seed, op, \
+                    #cond, __LINE__);                                                             \
+            exit(1);                                                                              \
+        }                                                                                         \
     } while (0)
 
 struct provider_state {
@@ -81,7 +81,8 @@ static void run_seed(void)
     uint64_t in_use[CACHES] = { 0 };
 
     for (int c = 0; c < CACHES; c++) {
-        size_t size = (size_t)rng_range(&rng, 1, rng_range(&rng, 0, 9) == 0 ? FASTIX_PAGE_SIZE : 300);
+        size_t size =
+            (size_t)rng_range(&rng, 1, rng_range(&rng, 0, 9) == 0 ? FASTIX_PAGE_SIZE : 300);
         slab_init(&caches[c], "test", size, (struct slab_provider){ get_page, &ps });
         CHECK(caches[c].obj_size % SLAB_ALIGN == 0 && caches[c].obj_size >= size);
     }

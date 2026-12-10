@@ -84,7 +84,8 @@ void futex_tick(void)
 {
     for (unsigned b = 0; b < FUTEX_BUCKETS; b++) {
         struct list_node *n, *tmp;
-        LIST_FOREACH_SAFE(n, tmp, &buckets[b]) {
+        LIST_FOREACH_SAFE(n, tmp, &buckets[b])
+        {
             struct thread *t = LIST_ENTRY(n, struct thread, futex_link);
             if (t->futex_deadline_ns == 0) {
                 continue;
@@ -112,7 +113,8 @@ static int wake_by_key(struct futex_key key, uint32_t nr, uint32_t bitset)
     struct list_node *head = &buckets[key_bucket(key)];
     struct list_node *n, *tmp;
     int woken = 0;
-    LIST_FOREACH_SAFE(n, tmp, head) {
+    LIST_FOREACH_SAFE(n, tmp, head)
+    {
         if ((uint32_t)woken >= nr) {
             break;
         }
@@ -145,8 +147,8 @@ int futex_wake_internal(struct vmspace *vs, uint64_t uaddr, uint32_t nr, bool pr
     return wake_by_key(key, nr, bitset);
 }
 
-static int do_wait(struct thread *t, uint64_t uaddr, uint32_t val, uint64_t timeout_u,
-                   bool priv, bool abstime, int clockid, uint32_t bitset, bool *park)
+static int do_wait(struct thread *t, uint64_t uaddr, uint32_t val, uint64_t timeout_u, bool priv,
+                   bool abstime, int clockid, uint32_t bitset, bool *park)
 {
     if (bitset == 0) {
         return -FASTIX_EINVAL;
@@ -222,7 +224,8 @@ static int do_requeue(struct thread *t, uint64_t uaddr, uint64_t uaddr2, uint32_
         struct list_node *src = &buckets[key_bucket(key1)];
         struct list_node *dst = &buckets[key_bucket(key2)];
         struct list_node *n, *tmp;
-        LIST_FOREACH_SAFE(n, tmp, src) {
+        LIST_FOREACH_SAFE(n, tmp, src)
+        {
             if ((uint32_t)moved >= nr_requeue) {
                 break;
             }
@@ -239,13 +242,13 @@ static int do_requeue(struct thread *t, uint64_t uaddr, uint64_t uaddr2, uint32_
     return cmp ? (woken + moved) : woken;
 }
 
-int futex_sys_op(struct thread *t, uint64_t uaddr, uint32_t op, uint32_t val,
-                 uint64_t val2, uint64_t uaddr2, uint32_t val3, bool *park)
+int futex_sys_op(struct thread *t, uint64_t uaddr, uint32_t op, uint32_t val, uint64_t val2,
+                 uint64_t uaddr2, uint32_t val3, bool *park)
 {
     uint32_t cmd = op & FASTIX_FUTEX_CMD_MASK;
     bool priv = (op & FASTIX_FUTEX_PRIVATE_FLAG) != 0;
-    int clockid = (op & FASTIX_FUTEX_CLOCK_REALTIME) ? FASTIX_CLOCK_REALTIME
-                                                     : FASTIX_CLOCK_MONOTONIC;
+    int clockid =
+        (op & FASTIX_FUTEX_CLOCK_REALTIME) ? FASTIX_CLOCK_REALTIME : FASTIX_CLOCK_MONOTONIC;
     *park = false;
 
     switch (cmd) {

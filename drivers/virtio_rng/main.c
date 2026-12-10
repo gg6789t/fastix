@@ -17,8 +17,7 @@ _Noreturn void drv_main(const struct drv_bootinfo *bi)
     void *dma0 = (void *)(uintptr_t)DRV_VADDR_DMA_0;
     struct virtio_dev vdev;
 
-    int init_err = virtio_init(&vdev, mmio, VIRTIO_DEV_RNG,
-                               DRV_CAP_DMA_FRAME_0, dma0,
+    int init_err = virtio_init(&vdev, mmio, VIRTIO_DEV_RNG, DRV_CAP_DMA_FRAME_0, dma0,
                                DRV_CAP_IRQ_HANDLER, DRV_CAP_IRQ_NTFN);
 
     uint8_t *scratch = (uint8_t *)dma0 + VIRTIO_VQ_SCRATCH_OFF;

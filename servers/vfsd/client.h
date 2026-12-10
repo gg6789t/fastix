@@ -17,11 +17,11 @@
 /* One open file description, shared by dup'ed and inherited FDs. */
 struct ofd {
     uint32_t refs;
-    uint32_t flags; /* O_ACCMODE | O_APPEND | O_NONBLOCK */
-    uint32_t owner; /* FASTIX_OWNER_VFSD or FASTIX_OWNER_PROCD */
-    uint32_t obj;   /* procd object index (owner PROCD) */
-    uint32_t kind;  /* procd object kind, FASTIX_OBJ_* (owner PROCD) */
-    uint64_t pos;   /* file offset, or readdir cookie for directories */
+    uint32_t flags;  /* O_ACCMODE | O_APPEND | O_NONBLOCK */
+    uint32_t owner;  /* FASTIX_OWNER_VFSD or FASTIX_OWNER_PROCD */
+    uint32_t obj;    /* procd object index (owner PROCD) */
+    uint32_t kind;   /* procd object kind, FASTIX_OBJ_* (owner PROCD) */
+    uint64_t pos;    /* file offset, or readdir cookie for directories */
     struct vnode *v; /* the open vnode (owner VFSD), one reference */
 };
 

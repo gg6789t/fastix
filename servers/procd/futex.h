@@ -29,8 +29,8 @@ void futex_exit_robust_list(struct thread *t);
  * FASTIX_SYS_futex(uaddr, op, val, val2_or_timeout, uaddr2, val3).
  * Sets *park = true if `t` must be parked in PARK_FUTEX; otherwise returns >= 0 or -errno.
  */
-int futex_sys_op(struct thread *t, uint64_t uaddr, uint32_t op, uint32_t val,
-                 uint64_t val2, uint64_t uaddr2, uint32_t val3, bool *park);
+int futex_sys_op(struct thread *t, uint64_t uaddr, uint32_t op, uint32_t val, uint64_t val2,
+                 uint64_t uaddr2, uint32_t val3, bool *park);
 
 int futex_sys_set_robust_list(struct thread *t, uint64_t head_u, uint64_t len);
 int futex_sys_get_robust_list(struct thread *caller, uint32_t pid, uint64_t head_ptr_u,

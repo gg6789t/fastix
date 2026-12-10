@@ -12,11 +12,11 @@
 
 #include "devd_internal.h"
 
-#define DEVD_TOTAL_SLOTS   ((size_t)1U << FASTIX_DEVD_CSPACE_BITS)
-#define DEVD_FREE_SLOTS    (DEVD_TOTAL_SLOTS - DEVD_CAP_FREE_FIRST)
-#define DEVD_DEV_POOL_MAX  128
-#define DEVD_MMIO_CACHE    16
-#define DEVD_OWN_PT_MAX    8
+#define DEVD_TOTAL_SLOTS  ((size_t)1U << FASTIX_DEVD_CSPACE_BITS)
+#define DEVD_FREE_SLOTS   (DEVD_TOTAL_SLOTS - DEVD_CAP_FREE_FIRST)
+#define DEVD_DEV_POOL_MAX 128
+#define DEVD_MMIO_CACHE   16
+#define DEVD_OWN_PT_MAX   8
 
 struct dev_ut_entry {
     uint64_t paddr;
@@ -193,9 +193,9 @@ int devd_mmio_frame(uint64_t page_paddr, seL4_CPtr *cap_out)
 int devd_map_scratch(seL4_CPtr frame, bool is_mmio)
 {
     for (int lvl = 0; lvl <= ARCH_PT_LEVELS; lvl++) {
-        seL4_Error err = is_mmio
-            ? arch_map_mmio_page(frame, DEVD_CAP_SELF_VSPACE, DEVD_VADDR_SCRATCH)
-            : arch_map_page(frame, DEVD_CAP_SELF_VSPACE, DEVD_VADDR_SCRATCH, true, false);
+        seL4_Error err =
+            is_mmio ? arch_map_mmio_page(frame, DEVD_CAP_SELF_VSPACE, DEVD_VADDR_SCRATCH)
+                    : arch_map_page(frame, DEVD_CAP_SELF_VSPACE, DEVD_VADDR_SCRATCH, true, false);
         if (err == seL4_NoError) {
             return 0;
         }

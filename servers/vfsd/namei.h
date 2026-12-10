@@ -18,11 +18,11 @@
 #define WALK_PARENT 0x2u /* stop at the parent directory of the last component */
 
 struct walk {
-    struct vnode *dir;  /* WALK_PARENT: parent directory (reference) */
-    struct vnode *v;    /* result (reference); WALK_PARENT: last component if it exists */
-    const char *name;   /* WALK_PARENT: last component (inside buf); len 0 for "/" */
+    struct vnode *dir; /* WALK_PARENT: parent directory (reference) */
+    struct vnode *v;   /* result (reference); WALK_PARENT: last component if it exists */
+    const char *name;  /* WALK_PARENT: last component (inside buf); len 0 for "/" */
     size_t len;
-    bool slash;         /* the path ended with '/' */
+    bool slash; /* the path ended with '/' */
     char buf[FASTIX_PATH_MAX];
     char link[FASTIX_PATH_MAX];
 };

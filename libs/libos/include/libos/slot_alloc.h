@@ -13,11 +13,11 @@
 #define SLOT_ALLOC_WORDS(count) (((count) + 63) / 64)
 
 struct slot_alloc {
-    uint64_t first;  /* first slot index managed */
-    uint64_t count;  /* number of slots managed */
-    uint64_t used;   /* slots handed out right now */
-    uint64_t hint;   /* bitmap word where the next search starts */
-    uint64_t *bits;  /* bit set = slot in use */
+    uint64_t first; /* first slot index managed */
+    uint64_t count; /* number of slots managed */
+    uint64_t used;  /* slots handed out right now */
+    uint64_t hint;  /* bitmap word where the next search starts */
+    uint64_t *bits; /* bit set = slot in use */
 };
 
 void slot_alloc_init(struct slot_alloc *sa, uint64_t first, uint64_t count, uint64_t *bits);

@@ -35,6 +35,9 @@ you are doing next.
 ## 2. C Code Style
 
 ### 2.1 Layout
+- `.clang-format` at the repo root is the layout rule. Run `tools/format.sh` before finishing;
+  `tools/check.sh` fails on unformatted code. Only for a hand-aligned table, wrap it in
+  `/* clang-format off */` ... `/* clang-format on */`.
 - C17 (`-std=gnu17` for code that includes seL4 headers, `-std=c17` everywhere else); 4-space indent,
   no tabs; lines up to ~100 characters.
 - Braces always, even for one-line bodies. Function opening brace on its own line; all other braces on

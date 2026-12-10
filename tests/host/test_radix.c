@@ -23,13 +23,13 @@
 static uint64_t seed;
 static int op;
 
-#define CHECK(cond) \
-    do { \
-        if (!(cond)) { \
-            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", \
-                    (unsigned long long)seed, op, #cond, __LINE__); \
-            exit(1); \
-        } \
+#define CHECK(cond)                                                                               \
+    do {                                                                                          \
+        if (!(cond)) {                                                                            \
+            fprintf(stderr, "FAIL seed %llu op %d: %s (line %d)\n", (unsigned long long)seed, op, \
+                    #cond, __LINE__);                                                             \
+            exit(1);                                                                              \
+        }                                                                                         \
     } while (0)
 
 struct test_provider {
@@ -87,7 +87,8 @@ static void check_edges_and_oom(void)
     struct test_provider tp = { .used = 0, .budget = 1 };
     struct radix_tree t;
     struct slab_cache nodes;
-    slab_init(&nodes, "radix_node", radix_node_size(), (struct slab_provider){ prov_get_page, &tp });
+    slab_init(&nodes, "radix_node", radix_node_size(),
+              (struct slab_provider){ prov_get_page, &tp });
     radix_init(&t, &nodes);
 
     int v1 = 1, v2 = 2;
@@ -134,7 +135,8 @@ static void run_seed(void)
     struct test_provider tp = { .used = 0, .budget = (int)rng_range(&rng, 4, 64) };
     struct radix_tree t;
     struct slab_cache nodes;
-    slab_init(&nodes, "radix_node", radix_node_size(), (struct slab_provider){ prov_get_page, &tp });
+    slab_init(&nodes, "radix_node", radix_node_size(),
+              (struct slab_provider){ prov_get_page, &tp });
     radix_init(&t, &nodes);
 
     /* Mix dense [0..63], medium [0..65535], and huge 64-bit keys including UINT64_MAX. */

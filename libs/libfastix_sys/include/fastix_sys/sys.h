@@ -63,9 +63,8 @@ static inline int64_t fastix_call_ep(seL4_CPtr ep, uint64_t nr, unsigned nargs,
 
     seL4_Word badge = 0;
     seL4_MessageInfo_t out_info = { { 0 } };
-    arm_sys_send_recv(seL4_SysCall, ep, &badge,
-                      seL4_MessageInfo_new(nr, 0, 0, nargs).words[0], &out_info.words[0],
-                      &mr0, &mr1, &mr2, &mr3, 0);
+    arm_sys_send_recv(seL4_SysCall, ep, &badge, seL4_MessageInfo_new(nr, 0, 0, nargs).words[0],
+                      &out_info.words[0], &mr0, &mr1, &mr2, &mr3, 0);
 
     seL4_Word n = seL4_MessageInfo_get_length(out_info);
     if (more != NULL) {
@@ -126,8 +125,8 @@ static inline int64_t fastix_sys5(uint64_t nr, uint64_t a0, uint64_t a1, uint64_
     return fastix_call(nr, 5, a, NULL);
 }
 
-static inline int64_t fastix_sys6(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2,
-                                  uint64_t a3, uint64_t a4, uint64_t a5)
+static inline int64_t fastix_sys6(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5)
 {
     uint64_t a[6] = { a0, a1, a2, a3, a4, a5 };
     return fastix_call(nr, 6, a, NULL);

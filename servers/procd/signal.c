@@ -23,9 +23,9 @@
 _Static_assert(((FASTIX_SYS_rt_sigreturn << 12) | 1) == FASTIX_SIGRETURN_MSGINFO,
                "FASTIX_SIGRETURN_MSGINFO out of sync with FASTIX_SYS_rt_sigreturn");
 
-#define STOP_MASK        (fastix_sig_bit(FASTIX_SIGSTOP) | fastix_sig_bit(FASTIX_SIGTSTP) | \
-                          fastix_sig_bit(FASTIX_SIGTTIN) | fastix_sig_bit(FASTIX_SIGTTOU))
-
+#define STOP_MASK                                                      \
+    (fastix_sig_bit(FASTIX_SIGSTOP) | fastix_sig_bit(FASTIX_SIGTSTP) | \
+     fastix_sig_bit(FASTIX_SIGTTIN) | fastix_sig_bit(FASTIX_SIGTTOU))
 
 struct sigq_item {
     struct list_node link;
@@ -123,8 +123,7 @@ void sig_on_exec(struct proc *p, struct thread *t)
 {
     /* POSIX: caught handlers reset to SIG_DFL; SIG_IGN stays SIG_IGN; mask/pending preserved. */
     for (int sig = 1; sig < FASTIX_NSIG; sig++) {
-        if (p->sigact[sig].handler != FASTIX_SIG_DFL &&
-            p->sigact[sig].handler != FASTIX_SIG_IGN) {
+        if (p->sigact[sig].handler != FASTIX_SIG_DFL && p->sigact[sig].handler != FASTIX_SIG_IGN) {
             p->sigact[sig] = (struct fastix_sigaction){ 0 };
         }
     }
@@ -172,7 +171,8 @@ static bool sigq_pop_sig(struct list_node *q, uint64_t *mask, uint32_t *count, i
 {
     struct list_node *n, *tmp;
     bool found = false, more = false;
-    LIST_FOREACH_SAFE(n, tmp, q) {
+    LIST_FOREACH_SAFE(n, tmp, q)
+    {
         struct sigq_item *it = LIST_ENTRY(n, struct sigq_item, link);
         if (it->info.si_signo != sig) {
             continue;
@@ -194,11 +194,11 @@ static bool sigq_pop_sig(struct list_node *q, uint64_t *mask, uint32_t *count, i
     return found;
 }
 
-void sig_discard_mask(struct list_node *q, uint64_t *mask, uint32_t *count,
-                              uint64_t drop_bits)
+void sig_discard_mask(struct list_node *q, uint64_t *mask, uint32_t *count, uint64_t drop_bits)
 {
     struct list_node *n, *tmp;
-    LIST_FOREACH_SAFE(n, tmp, q) {
+    LIST_FOREACH_SAFE(n, tmp, q)
+    {
         struct sigq_item *it = LIST_ENTRY(n, struct sigq_item, link);
         if ((fastix_sig_bit(it->info.si_signo) & drop_bits) != 0) {
             list_remove(n);
@@ -240,7 +240,8 @@ static void stop_process(struct proc *p, int sig)
     p->cont_pending = false;
 
     struct list_node *n;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (!t->exited && t->park_kind == PARK_NONE) {
             (void)seL4_TCB_Suspend(t->tcb.cap);
@@ -259,7 +260,8 @@ static void continue_process(struct proc *p)
     /* SIGCONT always clears any pending stop signals. */
     sig_discard_mask(&p->sigq, &p->pending_mask, &p->sigq_count, STOP_MASK);
     struct list_node *n;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         sig_discard_mask(&t->sigq, &t->pending_mask, &t->sigq_count, STOP_MASK);
     }
@@ -268,7 +270,8 @@ static void continue_process(struct proc *p)
     }
     p->stopped = false;
     p->cont_pending = true;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (!t->exited && t->park_kind == PARK_NONE) {
             (void)seL4_TCB_Resume(t->tcb.cap);
@@ -299,8 +302,8 @@ static bool push_sigframe_and_run(struct thread *t, int sig, const struct fastix
     uint64_t flags = sa->flags;
 
     bool already_alt = sig_on_altstack(t, saved_regs->sp);
-    bool use_alt = (flags & FASTIX_SA_ONSTACK) && !(t->altstack.ss_flags & FASTIX_SS_DISABLE) &&
-                   !already_alt;
+    bool use_alt =
+        (flags & FASTIX_SA_ONSTACK) && !(t->altstack.ss_flags & FASTIX_SS_DISABLE) && !already_alt;
     uint64_t top_sp = use_alt ? (t->altstack.ss_sp + t->altstack.ss_size) : saved_regs->sp;
     if (top_sp < sizeof(struct fastix_sigframe) + 16) {
         return false;
@@ -420,7 +423,8 @@ int sig_take_waited(struct thread *t, uint64_t set, uint64_t info_u)
 static bool wake_sigwaiter(struct proc *p, int sig)
 {
     struct list_node *n;
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (t->exited || t->park_kind != PARK_SIGWAIT ||
             (t->sigwait_set & fastix_sig_bit(sig)) == 0) {
@@ -548,7 +552,8 @@ static struct thread *pick_target_thread(struct proc *p, int sig)
     struct thread *best = NULL;
     struct list_node *n;
 
-    LIST_FOREACH(n, &p->threads) {
+    LIST_FOREACH(n, &p->threads)
+    {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (t->exited || (t->sigmask & bit) != 0) {
             continue;
@@ -598,7 +603,8 @@ int sig_send_proc(struct proc *p, int sig, const struct fastix_siginfo *info)
         /* If no thread blocks this default-ignored signal (e.g. SIGCHLD), drop it directly. */
         bool blocked_anywhere = false;
         struct list_node *n;
-        LIST_FOREACH(n, &p->threads) {
+        LIST_FOREACH(n, &p->threads)
+        {
             struct thread *t = LIST_ENTRY(n, struct thread, link);
             if (!t->exited && (t->sigmask & fastix_sig_bit(sig)) != 0) {
                 blocked_anywhere = true;
@@ -716,4 +722,3 @@ bool sig_check_on_return(struct thread *t, unsigned nret, const uint64_t *ret)
     (void)proc_thread_start(t, &regs);
     return true;
 }
-

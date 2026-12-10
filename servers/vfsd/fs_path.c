@@ -8,7 +8,7 @@
 #include "tmpfs.h"
 #include "vfsd.h"
 
-#define WX (FASTIX_W_OK | FASTIX_X_OK)
+#define WX                (FASTIX_W_OK | FASTIX_X_OK)
 #define MOUNT_TMPFS_BYTES (16ULL << 20)
 
 /* vfsd handles one call at a time, so path buffers and walks can be static (no big stack). */
@@ -16,8 +16,8 @@ static char path1[FASTIX_PATH_MAX], path2[FASTIX_PATH_MAX];
 static struct walk w1, w2;
 
 /* Copies the path at path_u and walks it from dirfd (or cwd / root). */
-static int64_t walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigned flags,
-                       char *path, struct walk *w)
+static int64_t walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigned flags, char *path,
+                       struct walk *w)
 {
     w->v = NULL;
     w->dir = NULL;
@@ -91,8 +91,7 @@ static int64_t open_creat(struct client *c, int64_t dirfd, uint64_t path_u, uint
         vnode_get(dir);
         walk_done(&w1);
         struct cred cr = client_cred(c);
-        err = tlen == 0 ? -FASTIX_ENOENT
-                        : vfs_walk(&cr, vfs_root(), dir, path2, WALK_PARENT, &w1);
+        err = tlen == 0 ? -FASTIX_ENOENT : vfs_walk(&cr, vfs_root(), dir, path2, WALK_PARENT, &w1);
         vnode_put(dir);
     }
     walk_done(&w1);

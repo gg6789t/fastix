@@ -18,13 +18,13 @@
 static uint64_t seed;
 static int step;
 
-#define CHECK(cond) \
-    do { \
-        if (!(cond)) { \
-            fprintf(stderr, "FAIL seed %llu step %d: %s (line %d)\n", \
-                    (unsigned long long)seed, step, #cond, __LINE__); \
-            exit(1); \
-        } \
+#define CHECK(cond)                                                                             \
+    do {                                                                                        \
+        if (!(cond)) {                                                                          \
+            fprintf(stderr, "FAIL seed %llu step %d: %s (line %d)\n", (unsigned long long)seed, \
+                    step, #cond, __LINE__);                                                     \
+            exit(1);                                                                            \
+        }                                                                                       \
     } while (0)
 
 static uint8_t *read_file(const char *path, size_t *len_out)
@@ -79,7 +79,8 @@ static void check_qemu_dtb(const uint8_t *dtb, size_t len)
     while (dtb_find_compat(&v, "virtio,mmio", cursor, &n) == 0) {
         CHECK(dtb_node_reg(&v, &n, 0, &base, &size) == 0);
         CHECK(size == 0x200ULL);
-        CHECK(base >= 0x0a000000ULL && base < 0x0a004000ULL && ((base - 0x0a000000ULL) % 0x200ULL) == 0);
+        CHECK(base >= 0x0a000000ULL && base < 0x0a004000ULL &&
+              ((base - 0x0a000000ULL) % 0x200ULL) == 0);
         size_t idx = (size_t)((base - 0x0a000000ULL) / 0x200ULL);
         CHECK(idx < 32 && !seen_slot[idx]);
         seen_slot[idx] = true;

@@ -57,7 +57,7 @@ struct vnode_ops {
     int (*readlink)(struct vnode *v, char *buf, size_t cap, size_t *len);
     /* Next entry after `cookie` (0 = start, "." and ".." first): 1 found, 0 at the end. */
     int (*readdir)(struct vnode *dir, uint64_t cookie, struct dir_entry *out);
-    void (*free)(struct vnode *v); /* last reference gone and no links left */
+    void (*free)(struct vnode *v);       /* last reference gone and no links left */
     void (*destroy)(struct vnode *root); /* frees a whole unmounted filesystem */
 };
 
@@ -67,13 +67,13 @@ struct vnode {
     uint32_t nlink; /* names that point to it */
     uint32_t refs;  /* in-memory references (open files, cwds, walks, the mount root) */
     uint32_t uid, gid;
-    uint64_t rdev;  /* device id for S_IFCHR / S_IFBLK (fastix_makedev) */
+    uint64_t rdev; /* device id for S_IFCHR / S_IFBLK (fastix_makedev) */
     int64_t size;
     struct fastix_timespec atime, mtime, ctime;
     struct mount *mnt;     /* filesystem it belongs to */
     struct mount *covered; /* mount whose root is mounted on this directory, or NULL */
     const struct vnode_ops *ops;
-    bool transient;        /* dynamic vnode (procfs): free immediately when refs reaches 0 */
+    bool transient; /* dynamic vnode (procfs): free immediately when refs reaches 0 */
 };
 
 struct mount {
@@ -82,7 +82,7 @@ struct mount {
     struct vnode *root;       /* reference held while mounted */
     struct vnode *mountpoint; /* directory it covers (reference), NULL for "/" */
     struct mount *parent;
-    const char *fs_type;      /* "tmpfs", "devfs", "procfs", ... */
+    const char *fs_type; /* "tmpfs", "devfs", "procfs", ... */
 };
 
 static inline bool vnode_is_dir(const struct vnode *v)

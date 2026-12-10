@@ -59,11 +59,11 @@ int cspace_init(const seL4_BootInfo *bi, seL4_Word *untyped_index, seL4_CPtr *fi
     seL4_CPtr ut = bi->untyped.start + (seL4_Word)idx, cnodes = bi->empty.start, l1cap = cnodes + n;
     seL4_CPtr guarded = l1cap + 1; /* copy with the guard, so 64-bit CPtrs resolve through it */
     seL4_Word guard = seL4_CNode_CapData_new(0, seL4_WordBits - l1 - l2).words[0];
-    seL4_Error err = seL4_Untyped_Retype(ut, seL4_CapTableObject, l2, seL4_CapInitThreadCNode, 0, 0,
-                                         cnodes, n);
+    seL4_Error err =
+        seL4_Untyped_Retype(ut, seL4_CapTableObject, l2, seL4_CapInitThreadCNode, 0, 0, cnodes, n);
     if (err == seL4_NoError) {
-        err = seL4_Untyped_Retype(ut, seL4_CapTableObject, l1, seL4_CapInitThreadCNode, 0, 0,
-                                  l1cap, 1);
+        err = seL4_Untyped_Retype(ut, seL4_CapTableObject, l1, seL4_CapInitThreadCNode, 0, 0, l1cap,
+                                  1);
     }
     /* Entry 0: the boot CNode, with no guard so it resolves exactly l2 bits. */
     if (err == seL4_NoError) {

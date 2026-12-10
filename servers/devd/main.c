@@ -30,15 +30,14 @@ void devd_entry(const struct devd_bootinfo *bi)
     devd_main(bi);
 }
 
-static void fill_simple_spec(struct drv_spec *sp, const struct dtb_view *v,
-                             const char *compat, uint32_t kind, bool bind_irq, bool rtc_procd)
+static void fill_simple_spec(struct drv_spec *sp, const struct dtb_view *v, const char *compat,
+                             uint32_t kind, bool bind_irq, bool rtc_procd)
 {
     struct dtb_node n;
     uint64_t base = 0, size = 0;
     struct dtb_irq irq;
 
-    if (dtb_find_compat(v, compat, 0, &n) != 0 ||
-        dtb_node_reg(v, &n, 0, &base, &size) != 0) {
+    if (dtb_find_compat(v, compat, 0, &n) != 0 || dtb_node_reg(v, &n, 0, &base, &size) != 0) {
         return;
     }
     sp->kind = kind;
@@ -67,15 +66,13 @@ static void probe_virtio(const struct dtb_view *v)
         cursor = n.next_off;
         uint64_t base = 0, size = 0;
         struct dtb_irq irq;
-        if (dtb_node_reg(v, &n, 0, &base, &size) != 0 ||
-            dtb_node_irq(v, &n, 0, &irq) != 0) {
+        if (dtb_node_reg(v, &n, 0, &base, &size) != 0 || dtb_node_irq(v, &n, 0, &irq) != 0) {
             continue;
         }
         uint64_t page_pa = base & ~(uint64_t)(FASTIX_PAGE_SIZE - 1U);
         uint32_t off = (uint32_t)(base & (FASTIX_PAGE_SIZE - 1U));
         seL4_CPtr frame = 0;
-        if (devd_mmio_frame(page_pa, &frame) != 0 ||
-            devd_map_scratch(frame, true) != 0) {
+        if (devd_mmio_frame(page_pa, &frame) != 0 || devd_map_scratch(frame, true) != 0) {
             continue;
         }
         uintptr_t va = (uintptr_t)DEVD_VADDR_SCRATCH + off;
@@ -208,10 +205,9 @@ _Noreturn void devd_main(const struct devd_bootinfo *bi)
     }
     dtb_total_size = dtb.totalsize;
 
-    fill_simple_spec(&drivers[FASTIX_DRV_UART].spec, &dtb, "arm,pl011",
-                     FASTIX_DRV_UART, true, false);
-    fill_simple_spec(&drivers[FASTIX_DRV_RTC].spec, &dtb, "arm,pl031",
-                     FASTIX_DRV_RTC, false, true);
+    fill_simple_spec(&drivers[FASTIX_DRV_UART].spec, &dtb, "arm,pl011", FASTIX_DRV_UART, true,
+                     false);
+    fill_simple_spec(&drivers[FASTIX_DRV_RTC].spec, &dtb, "arm,pl031", FASTIX_DRV_RTC, false, true);
     probe_virtio(&dtb);
 
     /* Always start the isolated fault_test driver (no MMIO/IRQ/DMA caps). */

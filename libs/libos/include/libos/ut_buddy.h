@@ -17,8 +17,8 @@
 #include <libos/list.h>
 #include <libos/slot_alloc.h>
 
-#define UT_MIN_BITS 4    /* smallest untyped seL4 allows (seL4_MinUntypedBits) */
-#define UT_MAX_BITS 47   /* largest untyped on 64-bit Arm (seL4_MaxUntypedBits) */
+#define UT_MIN_BITS 4  /* smallest untyped seL4 allows (seL4_MinUntypedBits) */
+#define UT_MAX_BITS 47 /* largest untyped on 64-bit Arm (seL4_MaxUntypedBits) */
 
 struct ut_backend {
     /* Retype one untyped of 2^bits bytes from `parent` into empty slot `slot`. Returns 0 or -errno. */
@@ -50,8 +50,8 @@ struct ut_buddy {
 };
 
 /* `nodes` is caller storage for up to `n` blocks (roots and split children). */
-void ut_buddy_init(struct ut_buddy *ub, struct ut_block *nodes, size_t n,
-                   struct slot_alloc *slots, struct ut_backend be);
+void ut_buddy_init(struct ut_buddy *ub, struct ut_block *nodes, size_t n, struct slot_alloc *slots,
+                   struct ut_backend be);
 
 /* Adds a boot untyped (an empty, unsplit cap already in `slot`). Returns 0 or -FASTIX_ENOMEM. */
 LIBOS_MUST_CHECK int ut_buddy_add(struct ut_buddy *ub, uint64_t slot, uint64_t paddr,

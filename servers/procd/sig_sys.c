@@ -49,7 +49,8 @@ int sig_sys_action(struct proc *p, int sig, uint64_t act_u, uint64_t oldact_u)
             uint64_t bit = fastix_sig_bit(sig);
             sig_discard_mask(&p->sigq, &p->pending_mask, &p->sigq_count, bit);
             struct list_node *n;
-            LIST_FOREACH(n, &p->threads) {
+            LIST_FOREACH(n, &p->threads)
+            {
                 struct thread *t = LIST_ENTRY(n, struct thread, link);
                 sig_discard_mask(&t->sigq, &t->pending_mask, &t->sigq_count, bit);
             }

@@ -20,11 +20,11 @@
 
 #include "vmtest.h"
 
-#define PAGE          FASTIX_PAGE_SIZE
-#define RW            (FASTIX_PROT_READ | FASTIX_PROT_WRITE)
-#define THREAD_STACK  16384
-#define NUM_THREADS   8
-#define OPS_PER_THR   12500 /* 8 * 12,500 = 100,000 ops total */
+#define PAGE         FASTIX_PAGE_SIZE
+#define RW           (FASTIX_PROT_READ | FASTIX_PROT_WRITE)
+#define THREAD_STACK 16384
+#define NUM_THREADS  8
+#define OPS_PER_THR  12500 /* 8 * 12,500 = 100,000 ops total */
 
 static int64_t sys_futex(volatile uint32_t *uaddr, uint32_t op, uint32_t val, uint64_t val2,
                          volatile uint32_t *uaddr2, uint32_t val3)
@@ -86,8 +86,8 @@ static void tls_worker(uint64_t idx)
     int64_t pid = fastix_sys0(FASTIX_SYS_getpid);
 
     /* Also exercise set_tls on this thread. */
-    int set_ok = fastix_sys1(FASTIX_SYS_set_tls, expect_tls + 8) == 0 &&
-                 arch_read_tpidr() == expect_tls + 8;
+    int set_ok =
+        fastix_sys1(FASTIX_SYS_set_tls, expect_tls + 8) == 0 && arch_read_tpidr() == expect_tls + 8;
 
     if (got_tls == expect_tls && set_ok && tid > 0 && (uint32_t)tid == thr_ctids[idx] && pid == 1) {
         atomic_fetch_add_explicit(&tls_ok_count, 1, memory_order_relaxed);
@@ -344,9 +344,9 @@ static void t_futex_features(void)
     rob_node.lock = 0;
     atomic_store_explicit(&rob_locked, 0, memory_order_relaxed);
     thr_ctids[0] = 1;
-    int64_t rtid = sys_thread_create(robust_dying_worker, thr_stacks[0] + THREAD_STACK, 0, 0,
-                                     &thr_ctids[0],
-                                     FASTIX_CLONE_CHILD_SETTID | FASTIX_CLONE_CHILD_CLEARTID);
+    int64_t rtid =
+        sys_thread_create(robust_dying_worker, thr_stacks[0] + THREAD_STACK, 0, 0, &thr_ctids[0],
+                          FASTIX_CLONE_CHILD_SETTID | FASTIX_CLONE_CHILD_CLEARTID);
     ok &= rtid > 0;
     while (atomic_load_explicit(&rob_locked, memory_order_acquire) == 0) {
         (void)fastix_sys0(FASTIX_SYS_sched_yield);
@@ -487,8 +487,8 @@ static void t_sigtimedwait_threads(void)
     struct fastix_siginfo si;
     int ok = 1;
 
-    ok &= fastix_sys3(FASTIX_SYS_rt_sigprocmask, FASTIX_SIG_BLOCK, (uint64_t)(uintptr_t)&usr1,
-                      0) == 0;
+    ok &= fastix_sys3(FASTIX_SYS_rt_sigprocmask, FASTIX_SIG_BLOCK, (uint64_t)(uintptr_t)&usr1, 0) ==
+          0;
     /* A. Two threads wait; the signal sent to worker 1 wakes only worker 1. */
     ok &= run_sigwait_workers(1);
     ok &= sw_ret[1] == FASTIX_SIGUSR1 && sw_code[1] == FASTIX_SI_TKILL;

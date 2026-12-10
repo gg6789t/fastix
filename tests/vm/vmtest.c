@@ -18,13 +18,13 @@
 
 #include "vmtest.h"
 
-#define PAGE           FASTIX_PAGE_SIZE
-#define RW             (FASTIX_PROT_READ | FASTIX_PROT_WRITE)
-#define ANON           (FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS)
-#define IMAGE_STATIC   1
-#define IMAGE_PIE      2
-#define HELLO_OK       42
-#define NULL_ADDR      8
+#define PAGE         FASTIX_PAGE_SIZE
+#define RW           (FASTIX_PROT_READ | FASTIX_PROT_WRITE)
+#define ANON         (FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS)
+#define IMAGE_STATIC 1
+#define IMAGE_PIE    2
+#define HELLO_OK     42
+#define NULL_ADDR    8
 
 _Noreturn void prog_main(uint64_t *sp);
 
@@ -297,8 +297,8 @@ static void t_stack_guard(void)
     int status = in_child(child_overflow_stack, &pid);
     args[0] = (uint64_t)pid;
     int ok = killed_by_segv(status, pid, FASTIX_SEGV_MAPERR, 0) &&
-             fastix_call(FASTIX_TEST_LAST_KILL, 1, args, more) == 0 &&
-             more[2] < stack_bottom && more[2] >= stack_bottom - 2 * 65536;
+             fastix_call(FASTIX_TEST_LAST_KILL, 1, args, more) == 0 && more[2] < stack_bottom &&
+             more[2] >= stack_bottom - 2 * 65536;
     report("stack_overflow_guard_sigsegv", ok);
 }
 
@@ -378,13 +378,14 @@ static void t_errors(void)
     int64_t a = sys_mmap(0, PAGE, RW, ANON);
     int ok = a > 0;
     ok &= sys_mmap(0, 0, RW, ANON) == -FASTIX_EINVAL;
-    ok &= sys_mmap(0, PAGE, RW | FASTIX_PROT_EXEC, ANON) == -FASTIX_EACCES;            /* W^X */
-    ok &= sys_mprotect((uint64_t)a, PAGE, RW | FASTIX_PROT_EXEC) == -FASTIX_EACCES;    /* W^X */
+    ok &= sys_mmap(0, PAGE, RW | FASTIX_PROT_EXEC, ANON) == -FASTIX_EACCES;         /* W^X */
+    ok &= sys_mprotect((uint64_t)a, PAGE, RW | FASTIX_PROT_EXEC) == -FASTIX_EACCES; /* W^X */
     ok &= sys_mmap((uint64_t)a + 1, PAGE, RW, ANON | FASTIX_MAP_FIXED) == -FASTIX_EINVAL;
     ok &= sys_mmap((uint64_t)a, PAGE, RW, ANON | FASTIX_MAP_FIXED_NOREPLACE) == -FASTIX_EEXIST;
-    ok &= sys_mmap(0, PAGE, RW, FASTIX_MAP_ANONYMOUS) == -FASTIX_EINVAL; /* missing PRIVATE/SHARED */
+    ok &=
+        sys_mmap(0, PAGE, RW, FASTIX_MAP_ANONYMOUS) == -FASTIX_EINVAL; /* missing PRIVATE/SHARED */
     ok &= sys_munmap((uint64_t)a + 1, PAGE) == -FASTIX_EINVAL;
-    ok &= sys_munmap(FASTIX_VDSO_ADDR, PAGE) == -FASTIX_EINVAL;  /* procd's pages are fixed */
+    ok &= sys_munmap(FASTIX_VDSO_ADDR, PAGE) == -FASTIX_EINVAL; /* procd's pages are fixed */
     ok &= sys_munmap((uint64_t)a, PAGE) == 0;
     ok &= sys_mprotect((uint64_t)a, PAGE, FASTIX_PROT_READ) == -FASTIX_ENOMEM; /* unmapped */
     ok &= sys_wait(-1, &status) == -FASTIX_ECHILD;

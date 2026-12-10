@@ -6,15 +6,15 @@
 #ifndef FASTIX_ERRNO_H
 #define FASTIX_ERRNO_H
 
-#define FASTIX_EPERM            1
-#define FASTIX_ENOENT           2
-#define FASTIX_ESRCH            3
-#define FASTIX_EINTR            4
-#define FASTIX_EIO              5
-#define FASTIX_ENXIO            6
-#define FASTIX_E2BIG            7
-#define FASTIX_ENOEXEC          8
-#define FASTIX_EBADF            9
+#define FASTIX_EPERM           1
+#define FASTIX_ENOENT          2
+#define FASTIX_ESRCH           3
+#define FASTIX_EINTR           4
+#define FASTIX_EIO             5
+#define FASTIX_ENXIO           6
+#define FASTIX_E2BIG           7
+#define FASTIX_ENOEXEC         8
+#define FASTIX_EBADF           9
 #define FASTIX_ECHILD          10
 #define FASTIX_EAGAIN          11
 #define FASTIX_ENOMEM          12
@@ -145,6 +145,6 @@
 #define FASTIX_MAX_ERRNO 4095
 
 /* Internal only (AGENTS.md 6.4): stale FD mirror, retry via vfsd. Never seen by apps. */
-#define FASTIX_ESTALEFD  4095
+#define FASTIX_ESTALEFD 4095
 
 #endif /* FASTIX_ERRNO_H */

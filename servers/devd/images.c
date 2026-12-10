@@ -7,6 +7,7 @@
 
 #include "devd_internal.h"
 
+/* clang-format off */ /* hand-aligned table */
 static const char *const drv_paths[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_UART]  = "lib/drivers/uart_pl011",
     [FASTIX_DRV_RTC]   = "lib/drivers/rtc_pl031",
@@ -14,7 +15,9 @@ static const char *const drv_paths[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_BLK]   = "lib/drivers/virtio_blk",
     [FASTIX_DRV_FAULT] = "lib/drivers/fault_test",
 };
+/* clang-format on */
 
+/* clang-format off */ /* hand-aligned table */
 static const char *const drv_names[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_UART]  = "uart_pl011",
     [FASTIX_DRV_RTC]   = "rtc_pl031",
@@ -22,6 +25,7 @@ static const char *const drv_names[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_BLK]   = "virtio_blk",
     [FASTIX_DRV_FAULT] = "fault_test",
 };
+/* clang-format on */
 
 static struct drv_image drv_images[FASTIX_DRV_COUNT];
 

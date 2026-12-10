@@ -17,8 +17,8 @@
 #include "tmpfs.h"
 #include "vfsd.h"
 
-#define HEAP_BYTES     (1ULL << 30)  /* address space reserved for slab pages (demand-paged) */
-#define ROOT_FS_BYTES  (64ULL << 20) /* data limit of the root tmpfs */
+#define HEAP_BYTES    (1ULL << 30)  /* address space reserved for slab pages (demand-paged) */
+#define ROOT_FS_BYTES (64ULL << 20) /* data limit of the root tmpfs */
 
 static uint8_t *heap_next, *heap_end;
 static uint32_t current_caller_pid;
@@ -64,7 +64,8 @@ void *uptr(uint32_t slot, uint64_t uaddr, size_t len)
         uaddr - FASTIX_IOWIN_BASE > FASTIX_IOWIN_REGION - len) {
         return NULL;
     }
-    return (void *)(uintptr_t)(client_view(slot, FASTIX_VFSD_WIN_OFF) + (uaddr - FASTIX_IOWIN_BASE));
+    return (void *)(uintptr_t)(client_view(slot, FASTIX_VFSD_WIN_OFF) +
+                               (uaddr - FASTIX_IOWIN_BASE));
 }
 
 int ustr(uint32_t slot, uint64_t uaddr, char *dst, size_t cap)
@@ -134,6 +135,7 @@ static int64_t test_stats(void)
 
 static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], uint32_t *owner)
 {
+    /* clang-format off */ /* one line per syscall reads as a table */
     switch (label) {
     case FASTIX_SYS_openat:     return fs_openat(c, a);
     case FASTIX_SYS_close:      return sys_close(c, (int64_t)a[0]);
@@ -169,6 +171,7 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
 #endif
     default:                    return -FASTIX_ENOSYS;
     }
+    /* clang-format on */
 }
 
 /* Answers one client call; returns the number of reply words (in the IPC buffer). */
@@ -182,8 +185,8 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     struct client *c = client_from_badge(badge);
     uint32_t owner = 0;
     current_caller_pid = c != NULL ? c->pid : 0;
-    int64_t r = c != NULL ? dispatch(c, seL4_MessageInfo_get_label(info), a, &owner)
-                          : -FASTIX_ESRCH;
+    int64_t r =
+        c != NULL ? dispatch(c, seL4_MessageInfo_get_label(info), a, &owner) : -FASTIX_ESRCH;
     current_caller_pid = 0;
     seL4_SetMR(0, (uint64_t)r);
     if (r == -FASTIX_ESTALEFD) {
@@ -219,8 +222,7 @@ static int mount_boot_fs(struct vnode *root, const char *name, size_t nlen, uint
 
 static int setup(void)
 {
-    int64_t heap = fastix_sys6(FASTIX_SYS_mmap, 0, HEAP_BYTES,
-                               FASTIX_PROT_READ | FASTIX_PROT_WRITE,
+    int64_t heap = fastix_sys6(FASTIX_SYS_mmap, 0, HEAP_BYTES, FASTIX_PROT_READ | FASTIX_PROT_WRITE,
                                FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS, (uint64_t)-1, 0);
     if (heap < 0) {
         return (int)heap;
