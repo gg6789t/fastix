@@ -29,11 +29,11 @@ host_test(test_radix "${ROOT}/libs/libos/ds/radix.c" "${ROOT}/libs/libos/alloc/s
 host_test(test_vdso)
 host_test(test_ring "${ROOT}/libs/libos/ring/ring.c")
 host_test(test_namei "${ROOT}/servers/vfsd/namei.c" "${ROOT}/servers/vfsd/vnode.c"
-          "${ROOT}/servers/vfsd/tmpfs.c" "${ROOT}/servers/vfsd/pcache.c"
+          "${ROOT}/servers/vfsd/tmpfs.c" "${ROOT}/servers/vfsd/pcache.c" host_pcache.c
           "${ROOT}/libs/libos/alloc/slab.c" "${ROOT}/libs/libos/ds/radix.c")
 host_test(test_cpio "${ROOT}/libs/libos/cpio/cpio.c" "${ROOT}/servers/vfsd/cpiofs.c"
           "${ROOT}/servers/vfsd/namei.c" "${ROOT}/servers/vfsd/vnode.c"
-          "${ROOT}/servers/vfsd/tmpfs.c" "${ROOT}/servers/vfsd/pcache.c"
+          "${ROOT}/servers/vfsd/tmpfs.c" "${ROOT}/servers/vfsd/pcache.c" host_pcache.c
           "${ROOT}/libs/libos/alloc/slab.c" "${ROOT}/libs/libos/ds/radix.c")
 host_test(test_pcache "${ROOT}/servers/vfsd/pcache.c" "${ROOT}/libs/libos/alloc/slab.c"
           "${ROOT}/libs/libos/ds/radix.c")

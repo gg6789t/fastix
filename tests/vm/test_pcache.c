@@ -1,8 +1,10 @@
 /*
  * test_pcache.c - Phase 4E behavioral QEMU tests: unified page cache, file-backed mmap
  * (MAP_SHARED/MAP_PRIVATE coherency, COW, fork, SIGBUS past EOF & after ftruncate shrink,
- * unlinked-but-mapped lifetime, mprotect/munmap split, msync/fsync/fdatasync/sync), and
- * virtio_blk direct page-cache DMA verified against raw sector reads.
+ * unlinked-but-mapped lifetime, mprotect/munmap split, msync/fsync/fdatasync/sync),
+ * virtio_blk direct page-cache DMA verified against raw sector reads, procd reading and
+ * writing file-backed buffers it must page in first (pipe, eventfd, wait4, past EOF), and
+ * tmpfs files larger than the old 16 MB cache.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -341,6 +343,120 @@ static void t_errors_and_split(void)
     vmtest_report("pcache_mmap_errors_mprotect_and_split_zero_leak", ok);
 }
 
+/* ---- 6. procd touching file-backed buffers: page in through vfsd, then the call repeats ---- */
+
+/* Straight to procd: no user-side copy that would touch the buffer first. */
+static int64_t procd_rw(uint64_t nr, int64_t fd, uint64_t buf, uint64_t len)
+{
+    return fastix_sys3(nr, (uint64_t)fd, buf, len);
+}
+
+/* Pages of /tmp/pc_pagein: 0 pipe read target, 1 pipe write source, 2 eventfd target,
+ * 3 wait4 status; the file is 4 pages, so page 4 of the mapping is past end of file. */
+static int pagein_pipe_and_efd(uint64_t m, int64_t fd, const int32_t fds[2])
+{
+    uint8_t got[8] = { 0 };
+    int ok = v_write(fds[1], "pagein!", 7) == 7;
+    ok &= procd_rw(FASTIX_SYS_read, fds[0], m, 7) == 7;
+    ok &= v_pread(fd, got, 7, 0) == 7 && memcmp(got, "pagein!", 7) == 0;
+    ok &= v_pwrite(fd, "fromfile", 8, PAGE) == 8;
+    ok &= procd_rw(FASTIX_SYS_write, fds[1], m + PAGE, 8) == 8;
+    ok &= v_read(fds[0], got, 8) == 8 && memcmp(got, "fromfile", 8) == 0;
+    /* Past end of file: -EFAULT (no SIGBUS) and the data stays in the pipe. */
+    ok &= v_write(fds[1], "keep", 4) == 4;
+    ok &= procd_rw(FASTIX_SYS_read, fds[0], m + 4 * PAGE, 4) == -FASTIX_EFAULT;
+    ok &= v_read(fds[0], got, 4) == 4 && memcmp(got, "keep", 4) == 0;
+    int64_t efd = fastix_sys2(FASTIX_SYS_eventfd2, 5, 0);
+    uint64_t val = 0;
+    ok &= efd >= 0 && procd_rw(FASTIX_SYS_read, efd, m + 2 * PAGE, 8) == 8;
+    ok &= v_pread(fd, &val, 8, 2 * PAGE) == 8 && val == 5;
+    ok &= efd >= 0 && v_close(efd) == 0;
+    return ok;
+}
+
+static int run_pagein_tmpfs(void)
+{
+    int32_t fds[2] = { -1, -1 };
+    int64_t fd = v_open("/tmp/pc_pagein", FASTIX_O_CREAT | FASTIX_O_RDWR | FASTIX_O_TRUNC, 0644);
+    int ok = fd >= 0 && v_ftruncate(fd, 4 * PAGE) == 0;
+    int64_t m = sys_mmap_file(0, 5 * PAGE, RW, FASTIX_MAP_SHARED, fd, 0);
+    ok &= m > 0 && fastix_sys2(FASTIX_SYS_pipe2, (uint64_t)(uintptr_t)fds, 0) == 0;
+    ok &= ok && pagein_pipe_and_efd((uint64_t)m, fd, fds);
+    int64_t pid = fastix_sys0(FASTIX_SYS_fork);
+    if (pid == 0) {
+        vmtest_exit(7);
+    }
+    int32_t st = 0;
+    ok &= pid > 0 && fastix_sys3(FASTIX_SYS_wait4, (uint64_t)pid, (uint64_t)m + 3 * PAGE, 0) == pid;
+    ok &= v_pread(fd, &st, 4, 3 * PAGE) == 4 && st == FASTIX_W_EXITED(7);
+    ok &= v_close(fds[0]) == 0 && v_close(fds[1]) == 0;
+    ok &= sys_munmap((uint64_t)m, 5 * PAGE) == 0;
+    ok &= v_close(fd) == 0 && v_unlink("/tmp/pc_pagein") == 0;
+    return ok;
+}
+
+/* A clean, read-only-mapped /dev/vda page written by procd (pipe read) must reach the disk. */
+static int run_pagein_vda(void)
+{
+    static uint8_t raw[SECTOR_SIZE];
+    int32_t fds[2] = { -1, -1 };
+    int64_t fd = v_open("/dev/vda", FASTIX_O_RDWR, 0);
+    int64_t mv = fd >= 0 ? sys_mmap_file(0, PAGE, RW, FASTIX_MAP_SHARED, fd, 8 * PAGE) : -1;
+    int ok = mv > 0 && fastix_sys2(FASTIX_SYS_pipe2, (uint64_t)(uintptr_t)fds, 0) == 0;
+    volatile const uint8_t *pv = (volatile const uint8_t *)(uintptr_t)mv;
+    uint8_t first = ok ? pv[0] : 0; /* map the page clean and read-only */
+    (void)first;
+    ok &= ok && sys_msync((uint64_t)mv, PAGE, FASTIX_MS_SYNC) == 0;
+    ok &= ok && v_write(fds[1], "ZZZZ", 4) == 4;
+    ok &= ok && procd_rw(FASTIX_SYS_read, fds[0], (uint64_t)mv, 4) == 4;
+    ok &= ok && sys_msync((uint64_t)mv, PAGE, FASTIX_MS_SYNC) == 0;
+    ok &= ok && raw_blk_read_sector(64, raw) == 0 && memcmp(raw, "ZZZZ", 4) == 0;
+    ok &= v_close(fds[0]) == 0 && v_close(fds[1]) == 0;
+    ok &= sys_munmap((uint64_t)mv, PAGE) == 0 && v_close(fd) == 0;
+    return ok;
+}
+
+static void t_procd_pagein(void)
+{
+    /* Warm-up reaches the measured peak: the vda page stays cached while tmpfs pages live. */
+    int ok = run_pagein_vda() & run_pagein_tmpfs();
+    struct vm_test_stats pb = vmtest_get_stats();
+    struct vfs_counts vb = v_counts();
+    ok &= run_pagein_tmpfs() & run_pagein_vda();
+    ok &= v_same_counts(vb, v_counts()) && vmtest_same_stats(pb, vmtest_get_stats());
+    vmtest_report("pcache_procd_pagein_pipe_efd_wait4_and_vda_msync_zero_leak", ok);
+}
+
+/* ---- 7. tmpfs larger than the old 16 MB page cache; disk I/O still gets frames ---- */
+
+#define BIG_FILE_BYTES (20u << 20)
+
+static void t_tmpfs_beyond_old_cache(void)
+{
+    static uint8_t chunk[FASTIX_IOWIN_STRIDE], raw[SECTOR_SIZE];
+    struct vfs_counts vb = v_counts();
+    int64_t fd = v_open("/tmp/pc_big", FASTIX_O_CREAT | FASTIX_O_RDWR | FASTIX_O_TRUNC, 0644);
+    int ok = fd >= 0;
+    uint64_t done = 0;
+    while (ok && done < BIG_FILE_BYTES) {
+        chunk[0] = (uint8_t)(done >> 16);
+        int64_t n = v_write(fd, chunk, sizeof(chunk));
+        ok &= n > 0;
+        done += n > 0 ? (uint64_t)n : 0;
+    }
+    uint8_t b = 0;
+    ok &= v_pread(fd, &b, 1, BIG_FILE_BYTES - sizeof(chunk)) == 1 &&
+          b == (uint8_t)((BIG_FILE_BYTES - sizeof(chunk)) >> 16);
+    int64_t vfd = v_open("/dev/vda", FASTIX_O_RDWR, 0);
+    uint8_t mark[4] = { 'B', 'I', 'G', '!' };
+    ok &= vfd >= 0 && v_pwrite(vfd, mark, 4, 12 * PAGE) == 4 && v_fsync(vfd) == 0;
+    ok &= raw_blk_read_sector(96, raw) == 0 && memcmp(raw, mark, 4) == 0;
+    ok &= vfd >= 0 && v_close(vfd) == 0;
+    ok &= fd >= 0 && v_close(fd) == 0 && v_unlink("/tmp/pc_big") == 0;
+    ok &= v_same_counts(vb, v_counts());
+    vmtest_report("pcache_tmpfs_20mb_file_and_disk_io_still_work", ok);
+}
+
 void run_pcache_tests(void)
 {
     t_shared_coherency();
@@ -348,4 +464,6 @@ void run_pcache_tests(void)
     t_sigbus_and_truncate();
     t_virtio_blk_dma_and_sync();
     t_errors_and_split();
+    t_procd_pagein();
+    t_tmpfs_beyond_old_cache();
 }

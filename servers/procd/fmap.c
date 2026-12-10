@@ -51,8 +51,12 @@ uint64_t fmap_vnode_id(const struct file_map *fm)
 
 /* ---- file_map registry ---- */
 
-static int fmap_acquire(uint64_t vnode_id, struct file_map **out)
+/* Finds or creates the file_map of vnode_id. A new one keeps `spare` (the finished MMAP_OPEN
+ * work item) as its reserved MMAP_CLOSE item and sets *took, so this never allocates one. */
+static int fmap_acquire(uint64_t vnode_id, struct vfs_work *spare, struct file_map **out,
+                        bool *took)
 {
+    *took = false;
     struct file_map *fm = hashtab_get(&fmap_tab, vnode_id);
     if (fm != NULL) {
         fm->vfs_opens++;
@@ -63,20 +67,16 @@ static int fmap_acquire(uint64_t vnode_id, struct file_map **out)
     if (fm == NULL) {
         return -FASTIX_ENOMEM;
     }
-    fm->close_work = vfslink_work_alloc();
-    if (fm->close_work == NULL) {
-        slab_free(&fmap_cache, fm);
-        return -FASTIX_ENOMEM;
-    }
     if (hashtab_set(&fmap_tab, vnode_id, fm, NULL) != 0) {
-        vfslink_work_free(fm->close_work);
         slab_free(&fmap_cache, fm);
         return -FASTIX_ENOMEM;
     }
     fm->vnode_id = vnode_id;
     fm->vma_refs = 0;
     fm->vfs_opens = 1;
+    fm->close_work = spare;
     list_init(&fm->vmas);
+    *took = true;
     *out = fm;
     return 0;
 }
@@ -291,22 +291,27 @@ int fmap_mmap_start(struct thread *caller, const uint64_t arg[6])
     return vfslink_enqueue_args(FASTIX_VFSW_MMAP_OPEN, caller->proc, caller, wa);
 }
 
-void fmap_mmap_complete(uint32_t wpid, uint32_t wtid, int64_t result, uint64_t vnode_id,
-                        uint64_t may_write)
+void fmap_mmap_complete(struct vfs_work *w, uint32_t wpid, uint32_t wtid, int64_t result,
+                        uint64_t vnode_id, uint64_t may_write)
 {
     struct proc *p = proc_get(wpid);
     struct thread *t = (p != NULL && !p->zombie) ? proc_find_thread(p, wtid) : NULL;
     if (result < 0) {
+        vfslink_work_free(w);
         vfslink_reply_waiter(wpid, wtid, result);
         return;
     }
     struct file_map *fm = NULL;
-    int err = fmap_acquire(vnode_id, &fm);
+    bool took = false;
+    int err = fmap_acquire(vnode_id, w, &fm, &took);
     if (err != 0) {
-        uint64_t ca[4] = { vnode_id, 1, 0, 0 };
-        (void)vfslink_enqueue_args(FASTIX_VFSW_MMAP_CLOSE, NULL, NULL, ca);
+        uint64_t ca[4] = { vnode_id, 1, 0, 0 }; /* undo vfsd's open with the same item */
+        vfslink_enqueue_raw(w, FASTIX_VFSW_MMAP_CLOSE, NULL, NULL, ca);
         vfslink_reply_waiter(wpid, wtid, err);
         return;
+    }
+    if (!took) {
+        vfslink_work_free(w);
     }
     uint64_t mapped = 0;
     if (t == NULL || t->park_kind != PARK_VFS) {
@@ -352,6 +357,12 @@ void fmap_fault_complete(uint32_t wpid, uint32_t wtid, int64_t result, uint32_t 
 
     struct frame *f = result == 0 ? pc_get(pc_id) : NULL;
     int err = f != NULL ? vms_fault_file_finish(p->vs, addr, access, f) : -FASTIX_EIO;
+    if (t->vfs_pagein) { /* a syscall buffer: let the stub repeat the call, or fail it */
+        t->vfs_pagein = false;
+        uint64_t mr[1] = { (uint64_t)(int64_t)(err == 0 ? -FASTIX_EPAGEIN : -FASTIX_EFAULT) };
+        reply_send(rep, 1, mr);
+        return;
+    }
     if (err == 0) {
         reply_send(rep, 0, NULL); /* empty reply resumes faulting instruction */
         return;

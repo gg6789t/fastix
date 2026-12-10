@@ -432,6 +432,7 @@ int vms_create(struct vmspace **out)
     rtree_init(&vs->vmas);
     rtree_init(&vs->pages);
     list_init(&vs->pts);
+    vs->pagein_set = false;
     int err = kobj_alloc(ARCH_VSPACE_OBJECT, 0, &vs->root);
     if (err != 0) {
         slab_free(&vs_cache, vs);

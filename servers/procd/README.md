@@ -6,7 +6,7 @@ The seL4 root task and process executive (AGENTS.md 6.3 B).
 into shared read-only frames, spawns isolated `devd` (handing over the runtime DTB, Device
 Untypeds, `IRQControl`, a 4 MB RAM untyped, and the shared initramfs mapping), starts PID 1 from
 `/bin/vmtest` in `initramfs.cpio`, starts `vfsd` as a system process (PID 2) with the same
-initramfs mapping and a reserved 16 MB page-cache window (`FASTIX_VFSD_PCACHE_BASE`), and serves
+initramfs mapping and a reserved 128 MB page-cache window (`FASTIX_VFSD_PCACHE_BASE`), and serves
 process lifecycle, VM (including file-backed `mmap`/`msync` over the unified page cache), signals,
 timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`, and downward Rank
 20/30 → Rank 10 server control calls in a single-threaded event loop.

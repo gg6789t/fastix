@@ -43,17 +43,17 @@ struct pc_page {
 
 struct pcache_stats {
     uint64_t live_pages;
+    uint64_t pinned_pages; /* RAM-only pages (never evicted) */
     uint64_t dirty_pages;
     uint64_t evictions;
     uint64_t hits;
     uint64_t misses;
 };
 
-/* Initializes (or re-initializes in host tests) the unified page cache with `be`. */
-void pcache_init(const struct pcache_backend *be, uint64_t max_pages);
-
-/* Ensures pcache is initialized; installs a slab-backed default for hosted tmpfs tests. */
-void pcache_ensure_init(void);
+/* Initializes (or re-initializes in host tests) the unified page cache with `be`: at most
+ * `max_pages` frames, of which RAM-only (pinned, tmpfs) pages may take `max_pinned_pages`
+ * (beyond that they fail with -ENOSPC, so disk pages always have frames left). */
+void pcache_init(const struct pcache_backend *be, uint64_t max_pages, uint64_t max_pinned_pages);
 
 /* Prepares a vnode to store its file data in the unified page cache. */
 void pcache_vnode_init(struct vnode *v, bool pinned);
@@ -61,7 +61,7 @@ void pcache_vnode_init(struct vnode *v, bool pinned);
 /*
  * Fetches (or loads/allocates) page `index` of vnode `v`.
  * If `mark_dirty` is true and v has writepage, marks the page dirty on dirty_list.
- * If `skip_read` is true, skips v->ops->readpage (caller will overwrite all 4096 bytes).
+ * If `skip_read` is true, skips v->ops->readpage (caller will overwrite the whole page).
  */
 LIBOS_MUST_CHECK int pcache_get_page(struct vnode *v, uint64_t index, bool mark_dirty,
                                      bool skip_read, struct pc_page **out);

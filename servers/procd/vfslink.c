@@ -223,11 +223,6 @@ static void enqueue(struct vfs_work *w)
     wake_vfsd();
 }
 
-struct vfs_work *vfslink_work_alloc(void)
-{
-    return slab_alloc(&work_cache);
-}
-
 void vfslink_work_free(struct vfs_work *w)
 {
     slab_free(&work_cache, w);
@@ -491,8 +486,7 @@ static void complete(struct vfs_work *w, int64_t result, const uint64_t extra[4]
         vfslink_exec_release();
         return;
     case FASTIX_VFSW_MMAP_OPEN:
-        slab_free(&work_cache, w);
-        fmap_mmap_complete(wpid, wtid, result, extra[0], extra[1]);
+        fmap_mmap_complete(w, wpid, wtid, result, extra[0], extra[1]); /* takes w */
         return;
     case FASTIX_VFSW_MMAP_FAULT:
         slab_free(&work_cache, w);

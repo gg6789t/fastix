@@ -147,4 +147,8 @@
 /* Internal only (AGENTS.md 6.4): stale FD mirror, retry via vfsd. Never seen by apps. */
 #define FASTIX_ESTALEFD 4095
 
+/* Internal only: procd loaded a file-backed page of the caller's buffer through vfsd;
+ * the libfastix_sys stub repeats the call. Never seen by apps. */
+#define FASTIX_EPAGEIN 4094
+
 #endif /* FASTIX_ERRNO_H */

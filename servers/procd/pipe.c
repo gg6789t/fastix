@@ -193,6 +193,14 @@ static void pipe_send_sigpipe(struct thread *t)
     (void)sig_send_thread(t, FASTIX_SIGPIPE, &info);
 }
 
+/* Before taking data out of the pipe, check the reader's buffer can take what is there. */
+static int read_buf_check(struct thread *t, const struct pipe_obj *po, uint64_t buf_u, size_t chunk)
+{
+    uint32_t used = ring_used(po->ring);
+    size_t want = used < chunk ? (size_t)used : chunk;
+    return want > 0 ? vms_user_check(t->proc->vs, buf_u, want, true) : 0;
+}
+
 static void pipe_wake_readers(struct pipe_obj *po)
 {
     struct list_node *n, *tmp;
@@ -200,6 +208,12 @@ static void pipe_wake_readers(struct pipe_obj *po)
     {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
         size_t chunk = t->io_len < IO_CHUNK_MAX ? (size_t)t->io_len : IO_CHUNK_MAX;
+        int cerr = read_buf_check(t, po, t->io_buf_u, chunk);
+        if (cerr != 0) {
+            list_remove(n);
+            reply_io(t, cerr); /* data stays in the pipe; -EPAGEIN repeats the read */
+            continue;
+        }
         bool need_notify = false;
         int64_t got = ring_read(po->ring, io_buf, chunk, &need_notify);
         if (got == -FASTIX_EAGAIN) {
@@ -270,10 +284,15 @@ static void efd_wake_readers(struct eventfd_obj *efd)
         }
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
         struct fd_obj *obj = t->io_obj;
+        list_remove(n);
+        int err = vms_user_check(t->proc->vs, t->io_buf_u, sizeof(uint64_t), true);
+        if (err != 0) {
+            reply_io(t, err); /* counter kept; -EPAGEIN repeats the read */
+            continue;
+        }
         uint64_t val = (obj->status_flags & FASTIX_EFD_SEMAPHORE) ? 1ULL : efd->counter;
         efd->counter -= val;
-        list_remove(n);
-        int err = vms_write_user(t->proc->vs, t->io_buf_u, &val, sizeof(val));
+        err = vms_write_user(t->proc->vs, t->io_buf_u, &val, sizeof(val));
         reply_io(t, err != 0 ? err : (int64_t)sizeof(val));
     }
 }
@@ -491,6 +510,10 @@ static int64_t pipe_read(struct thread *t, struct fd_obj *o, uint64_t buf_u, uin
     }
     struct pipe_obj *po = o->u.pipe;
     size_t chunk = len < IO_CHUNK_MAX ? (size_t)len : IO_CHUNK_MAX;
+    int cerr = read_buf_check(t, po, buf_u, chunk);
+    if (cerr != 0) {
+        return cerr;
+    }
     bool need_notify = false;
     int64_t got = ring_read(po->ring, io_buf, chunk, &need_notify);
     if (got == -FASTIX_EAGAIN) {
@@ -530,9 +553,13 @@ static int64_t efd_read(struct thread *t, struct fd_obj *o, uint64_t buf_u, uint
         *park_out = PARK_EFD_READ;
         return 0;
     }
+    int err = vms_user_check(t->proc->vs, buf_u, sizeof(uint64_t), true);
+    if (err != 0) {
+        return err; /* counter kept */
+    }
     uint64_t val = (o->status_flags & FASTIX_EFD_SEMAPHORE) ? 1ULL : efd->counter;
     efd->counter -= val;
-    int err = vms_write_user(t->proc->vs, buf_u, &val, sizeof(val));
+    err = vms_write_user(t->proc->vs, buf_u, &val, sizeof(val));
     efd_wake_writers(efd);
     return err != 0 ? err : (int64_t)sizeof(val);
 }
@@ -566,6 +593,10 @@ static int64_t pipe_write(struct thread *t, struct fd_obj *o, uint64_t buf_u, ui
     }
     if (len == 0) {
         return 0;
+    }
+    int cerr = vms_user_check(t->proc->vs, buf_u, len, false); /* page in before writing any */
+    if (cerr != 0) {
+        return cerr;
     }
     bool atomic_all = len <= FASTIX_PIPE_BUF;
     uint64_t done = 0;

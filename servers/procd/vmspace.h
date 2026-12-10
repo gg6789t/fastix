@@ -65,6 +65,9 @@ struct vmspace {
     struct list_node pts; /* page tables (struct pt_rec) */
     uint64_t brk_start;   /* first byte of the brk heap */
     uint64_t brk_end;     /* current program break */
+    uint64_t pagein_addr; /* last user address that returned -FASTIX_EPAGEIN */
+    bool pagein_write;    /* that access was a write */
+    bool pagein_set;      /* pagein_addr is valid (cleared by vms_take_pagein) */
 };
 
 enum vm_access { VM_READ, VM_WRITE, VM_EXEC };
@@ -103,11 +106,24 @@ LIBOS_MUST_CHECK int vms_clone(struct vmspace *dst, struct vmspace *src);
 /* procd writes into process memory ignoring protection (used by ELF loader). */
 LIBOS_MUST_CHECK int vms_write(struct vmspace *vs, uint64_t addr, const void *src, size_t len);
 
-/* Writes into user memory checking VMA write permission (returns -EFAULT if not writable). */
+/* Writes into user memory checking VMA write permission (-EFAULT if not writable, or -EPAGEIN). */
 LIBOS_MUST_CHECK int vms_write_user(struct vmspace *vs, uint64_t addr, const void *src, size_t len);
 
-/* Reads from user memory checking VMA read permission (returns -EFAULT if not readable). */
+/* Reads from user memory checking VMA read permission (-EFAULT if not readable, or -EPAGEIN). */
 LIBOS_MUST_CHECK int vms_read(struct vmspace *vs, uint64_t addr, void *dst, size_t len);
+
+/*
+ * procd may touch a file-backed user page only when it is present and, for a write to a
+ * MAP_SHARED page, already marked changed in vfsd. Otherwise the vms_* user-memory calls
+ * return -FASTIX_EPAGEIN and remember the address; the syscall layer then loads the page
+ * through vfsd and the caller repeats the call. Call vms_user_check before a side effect
+ * that cannot be repeated (consuming pipe data, reaping a child).
+ * Returns 0, -FASTIX_EFAULT or -FASTIX_EPAGEIN.
+ */
+LIBOS_MUST_CHECK int vms_user_check(struct vmspace *vs, uint64_t addr, size_t len, bool write);
+
+/* Takes the address remembered by the last -FASTIX_EPAGEIN. Returns false if there is none. */
+bool vms_take_pagein(struct vmspace *vs, uint64_t *addr, bool *write);
 
 /* Reads a NUL-terminated string up to max_len bytes (including NUL). Returns 0 or -EFAULT/-ENAMETOOLONG. */
 LIBOS_MUST_CHECK int vms_read_str(struct vmspace *vs, uint64_t addr, char *dst, size_t max_len);

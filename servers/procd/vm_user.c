@@ -14,10 +14,77 @@
 #include "vm_internal.h"
 #include "vmspace.h"
 
+/* ---- file-backed pages that need vfsd first (FASTIX_EPAGEIN) ---- */
+
+static int need_pagein(struct vmspace *vs, uint64_t addr, bool write)
+{
+    vs->pagein_addr = addr & ~PAGE_MASK;
+    vs->pagein_write = write;
+    vs->pagein_set = true;
+    return -FASTIX_EPAGEIN;
+}
+
+/* 0 if procd may access `addr` in VMA `v` now: not a file page, or present and (for a write to
+ * MAP_SHARED) already dirty in vfsd so the change cannot be lost. Else -FASTIX_EPAGEIN. */
+static int file_page_ready(struct vmspace *vs, const struct vma *v, uint64_t addr, bool write)
+{
+    if (!(v->flags & VMA_FILE)) {
+        return 0;
+    }
+    const struct page *pg = vm_page_at(vs, addr & ~PAGE_MASK);
+    bool shared = (v->flags & VMA_SHARED) != 0;
+    if (pg != NULL && !(write && shared && !pg->file_dirty)) {
+        return 0;
+    }
+    return need_pagein(vs, addr, write);
+}
+
+static int check_range(struct vmspace *vs, uint64_t addr, size_t len, bool write, bool check_prot)
+{
+    if (len > UINT64_MAX - addr) {
+        return -FASTIX_EFAULT;
+    }
+    uint64_t end = addr + len;
+    for (uint64_t at = addr; at < end; at = (at & ~PAGE_MASK) + FASTIX_PAGE_SIZE) {
+        const struct vma *v = vm_vma_at(vs, at);
+        if (v == NULL || (check_prot && write && !(v->prot & FASTIX_PROT_WRITE)) ||
+            (!write && v->prot == FASTIX_PROT_NONE)) {
+            return -FASTIX_EFAULT;
+        }
+        int err = file_page_ready(vs, v, at, write);
+        if (err != 0) {
+            return err;
+        }
+    }
+    return 0;
+}
+
+int vms_user_check(struct vmspace *vs, uint64_t addr, size_t len, bool write)
+{
+    return check_range(vs, addr, len, write, true);
+}
+
+bool vms_take_pagein(struct vmspace *vs, uint64_t *addr, bool *write)
+{
+    if (!vs->pagein_set) {
+        return false;
+    }
+    vs->pagein_set = false;
+    *addr = vs->pagein_addr;
+    *write = vs->pagein_write;
+    return true;
+}
+
+/* ---- copying to and from user memory ---- */
+
 static int write_internal(struct vmspace *vs, uint64_t addr, const void *src, size_t len,
                           bool check_prot)
 {
     const uint8_t *from = src;
+    int cerr = check_range(vs, addr, len, true, check_prot); /* nothing written if it fails */
+    if (cerr != 0) {
+        return cerr;
+    }
 
     while (len > 0) {
         const struct vma *v = vm_vma_at(vs, addr);
@@ -33,10 +100,7 @@ static int write_internal(struct vmspace *vs, uint64_t addr, const void *src, si
         struct page *pg = vm_page_at(vs, page);
         int err = 0;
         if (pg == NULL) {
-            if (v->flags & VMA_FILE) {
-                return -FASTIX_EFAULT;
-            }
-            err = vm_add_vma_page(vs, v, page);
+            err = vm_add_vma_page(vs, v, page); /* anonymous: check_range vetted file pages */
         } else if (!shared && pg->frame->refs > 1) {
             err = vm_cow_copy(vs, pg, v->prot);
         }
@@ -78,7 +142,7 @@ int vms_read(struct vmspace *vs, uint64_t addr, void *dst, size_t len)
         struct page *pg = vm_page_at(vs, page);
         if (pg == NULL) {
             if (v->flags & VMA_FILE) {
-                return -FASTIX_EFAULT;
+                return need_pagein(vs, addr, false);
             }
             /* Unfaulted private anonymous page reads as zero without allocating a frame. */
             if ((v->flags & VMA_SHARED) && v->shm != NULL) {
@@ -145,14 +209,14 @@ int vms_get_frame(struct vmspace *vs, uint64_t addr, bool for_write, struct fram
     if (for_write && !(v->prot & FASTIX_PROT_WRITE)) {
         return -FASTIX_EFAULT;
     }
+    int err = file_page_ready(vs, v, addr, for_write);
+    if (err != 0) {
+        return err;
+    }
     bool shared = (v->flags & VMA_SHARED) != 0;
     uint64_t page = addr & ~PAGE_MASK;
     struct page *pg = vm_page_at(vs, page);
-    int err = 0;
     if (pg == NULL) {
-        if (v->flags & VMA_FILE) {
-            return -FASTIX_EFAULT;
-        }
         err = vm_add_vma_page(vs, v, page);
     } else if (for_write && !shared && pg->frame->refs > 1) {
         err = vm_cow_copy(vs, pg, v->prot);

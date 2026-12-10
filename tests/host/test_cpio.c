@@ -15,6 +15,7 @@
 #include "../../servers/vfsd/namei.h"
 #include "../../servers/vfsd/tmpfs.h"
 #include "rng.h"
+#include "host_pcache.h"
 
 #define SEEDS     200
 #define MUTATIONS 1000
@@ -227,6 +228,7 @@ static void test_fuzz(void)
 
 int main(void)
 {
+    host_pcache_init();
     tmpfs_module_init();
     test_parse_and_unpack();
     test_fuzz();

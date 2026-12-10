@@ -16,7 +16,7 @@ We evaluated reusing upstream sDDF (`github.com/seL4/sddf`) for `virtio_blk` in 
 ## Decisions
 
 1. **Unified page cache owned by `vfsd`, backed by `procd` physical frames.**
-   - `procd` reserves one special VMA in `vfsd->vs` at `FASTIX_VFSD_PCACHE_BASE` (up to `FASTIX_PCACHE_MAX_FRAMES = 4096` pages = 16 MB, allocated strictly on demand).
+   - `procd` reserves one special VMA in `vfsd->vs` at `FASTIX_VFSD_PCACHE_BASE` (up to `FASTIX_PCACHE_MAX_FRAMES` pages, allocated strictly on demand; see the update below).
    - `vfsd` requests and releases frame slots (`pc_id` in `1..FASTIX_PCACHE_MAX_FRAMES`) via downward calls `FASTIX_SRV_PCACHE_ALLOC` and `FASTIX_SRV_PCACHE_FREE`.
    - `vfsd` indexes cached pages per vnode in a 16-way `radix_tree`, tracks evictable disk-backed pages on a global LRU list, and tracks dirty pages on a global dirty list.
    - `tmpfs` (pinned, RAM-only), `/dev/vda` (evictable, DMA-backed), and future `ext2` (Step 4F) all share this one cache.
@@ -40,3 +40,10 @@ We evaluated reusing upstream sDDF (`github.com/seL4/sddf`) for `virtio_blk` in 
 - `virtio_blk` transfers up to 4 KB (8 sectors) per VirtIO transaction directly into page-cache frames without accepting untrusted physical addresses or gaining access to `vfsd`'s VSpace.
 - `servers/vfsd/pcache.c` has zero seL4 dependencies and is model-checked on the host under ASan + UBSan (`tests/host/test_pcache.c`).
 - Step 4F (`ext2`) only needs to provide `readpage`, `writepage`, and `sync` on its `vnode_ops` to get full page caching, `mmap`, and direct DMA automatically.
+
+## Update 2026-12-10 (review fixes)
+
+- **Window size.** `FASTIX_PCACHE_MAX_FRAMES` is 32768 (128 MB of `vfsd` address space). RAM-only (`tmpfs`) pages can never be evicted, so together they may take at most `FASTIX_PCACHE_MAX_FRAMES - FASTIX_PCACHE_DISK_RESERVE` frames; past that they fail with `-ENOSPC`. Disk pages always find frames. (With the first 4096-frame window, 16 MB of `tmpfs` data starved `/dev/vda` and writes failed with `-ENOMEM`.)
+- **`procd` touching file-backed buffers.** `procd` may read or write a file-backed user page only if it is present and, for a write to `MAP_SHARED`, already dirty in `vfsd` (otherwise the change would be lost at writeback or eviction). If not, the `vms_*` call returns the internal `-FASTIX_EPAGEIN` before any side effect; the syscall layer loads the page through `vfsd` exactly like a page fault, answers `-EPAGEIN`, and the `libfastix_sys` stub repeats the call. Past end of file the call fails with `-EFAULT` (no `SIGBUS`), like Linux. Calls that cannot be repeated once started (pipe/eventfd read, `wait4`, `waitid`) check the buffer with `vms_user_check` before consuming data or reaping a child.
+- **Writeback order.** `pcache` marks a page clean and write-protects it *before* writing it to disk, and marks it dirty again if the write fails, so a change made while the page is on its way to disk faults and is saved next time.
+- **Open/close accounting.** The finished `MMAP_OPEN` work item becomes the file's reserved `MMAP_CLOSE` item (or undoes the open if `procd` cannot track it), so no allocation can leave a `vnode` reference behind.

@@ -284,7 +284,8 @@ static void init_pcache(void)
         .invalidate = pc_be_invalidate,
         .wrprotect = pc_be_wrprotect,
     };
-    pcache_init(&pc_be, FASTIX_PCACHE_MAX_FRAMES);
+    pcache_init(&pc_be, FASTIX_PCACHE_MAX_FRAMES,
+                FASTIX_PCACHE_MAX_FRAMES - FASTIX_PCACHE_DISK_RESERVE);
     fs_mmap_init();
 }
 

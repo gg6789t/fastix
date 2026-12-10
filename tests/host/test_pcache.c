@@ -1,8 +1,9 @@
 /*
  * test_pcache.c - 200-seed randomized model test for servers/vfsd/pcache.c under ASan+UBSan.
  * Verifies read/write coherency, mmap direct-frame sharing, LRU eviction (clean and dirty
- * writeback), truncate invalidation, sync/wrprotect callbacks, quota enforcement, I/O error
- * recovery, and exact zero frame leaks.
+ * writeback), truncate invalidation, sync/wrprotect callbacks, quota enforcement, the shared
+ * RAM-only page limit (disk pages always find frames), no lost change while a page is being
+ * written back, I/O error recovery, and exact zero frame leaks.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #define OPS        600
 #define PAGE       FASTIX_PAGE_SIZE
 #define MAX_FRAMES 12u
+#define MAX_PINNED 6u /* below 2 x RAM_QUOTA, so the shared RAM-only limit is reached too */
 #define DISK_PAGES 16u
 #define DISK_BYTES (DISK_PAGES * PAGE)
 #define N_DISK_VN  2u
@@ -78,6 +80,7 @@ static struct mock_frame frames[MAX_FRAMES];
 static uint64_t live_backend_frames;
 static uint64_t unmap_calls, inv_calls, wrprot_calls;
 static bool fail_read, fail_write;
+static bool race_write; /* tv_writepage changes the page mid-writeback, like a user */
 
 static struct mount mounts[2];
 
@@ -157,6 +160,13 @@ static int tv_writepage(struct vnode *v, uint64_t idx, uint32_t pc_id, const voi
     }
     CHECK(idx < DISK_PAGES);
     memcpy(tv->disk + idx * PAGE, buf, PAGE);
+    if (race_write) { /* a write fault arriving while the page is on its way to disk */
+        race_write = false;
+        struct pc_page *pg = NULL;
+        CHECK(pcache_get_page(v, idx, true, false, &pg) == 0);
+        pg->data[7] ^= 0xFFu;
+        tv->model[idx * PAGE + 7] = pg->data[7];
+    }
     return 0;
 }
 
@@ -190,8 +200,8 @@ static void setup_seed(uint64_t *r)
     memset(frames, 0, sizeof(frames));
     live_backend_frames = 0;
     unmap_calls = inv_calls = wrprot_calls = 0;
-    fail_read = fail_write = false;
-    pcache_init(&be, MAX_FRAMES);
+    fail_read = fail_write = race_write = false;
+    pcache_init(&be, MAX_FRAMES, MAX_PINNED);
 
     mounts[0] = (struct mount){ .id = 1 };
     mounts[1] = (struct mount){ .id = 2 };
@@ -230,13 +240,7 @@ static void op_read(struct test_vnode *tv, uint64_t *r)
     if (want > len) {
         want = len;
     }
-    uint64_t pinned = tvnodes[2].quota_used + tvnodes[3].quota_used;
-    if (got < (int64_t)want) {
-        CHECK(pinned == MAX_FRAMES); /* only possible when pinned RAM fills 100% of cache */
-        CHECK(got == -FASTIX_ENOMEM || (got > 0 && memcmp(buf, tv->model + off, (size_t)got) == 0));
-        return;
-    }
-    CHECK(got == (int64_t)want);
+    CHECK(got == (int64_t)want); /* RAM-only pages never take the frames disk reads need */
     CHECK(memcmp(buf, tv->model + off, (size_t)want) == 0);
 }
 
@@ -312,6 +316,18 @@ static void check_io_error_recovery(uint64_t *r)
     fail_write = false;
     CHECK(pcache_sync_vnode(&tv->v) == 0);
     CHECK(tv->disk[0] == saved);
+    /* A failing page must not make sync of all mounts loop forever. */
+    pg->data[1] ^= 0x33u;
+    tv->model[1] = pg->data[1];
+    pcache_mark_dirty(pg);
+    fail_write = true;
+    CHECK(pcache_sync_mount(NULL) == -FASTIX_EIO && pg->dirty == 1);
+    fail_write = false;
+    /* A change made while the page is being written back stays dirty and is saved next time. */
+    race_write = true;
+    CHECK(pcache_sync_vnode(&tv->v) == 0 && pg->dirty == 1);
+    CHECK(pcache_sync_vnode(&tv->v) == 0 && pg->dirty == 0);
+    CHECK(memcmp(tv->disk, tv->model, PAGE) == 0);
     /* Force readpage failure on an evicted page and verify zero frame leaks. */
     while (pcache_evict_one() == 0) {
     }
@@ -352,6 +368,8 @@ static void run_seed(unsigned seed)
         }
         CHECK(pcache_stats().live_pages == live_backend_frames);
         CHECK(live_backend_frames <= MAX_FRAMES);
+        CHECK(pcache_stats().pinned_pages == tvnodes[2].quota_used + tvnodes[3].quota_used);
+        CHECK(pcache_stats().pinned_pages <= MAX_PINNED);
     }
 
     check_io_error_recovery(&r);

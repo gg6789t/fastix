@@ -86,7 +86,11 @@ static inline int64_t fastix_call_ep(seL4_CPtr ep, uint64_t nr, unsigned nargs,
 static inline int64_t fastix_call(uint64_t nr, unsigned nargs, const uint64_t *args,
                                   uint64_t more[FASTIX_CALL_MORE])
 {
-    return fastix_call_ep(fastix_procd_ep(), nr, nargs, args, more);
+    int64_t r;
+    do { /* -EPAGEIN: procd paged in a file-backed buffer page and nothing happened yet */
+        r = fastix_call_ep(fastix_procd_ep(), nr, nargs, args, more);
+    } while (r == -FASTIX_EPAGEIN);
+    return r;
 }
 
 static inline int64_t fastix_sys0(uint64_t nr)

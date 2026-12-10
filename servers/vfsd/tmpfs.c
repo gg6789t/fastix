@@ -42,7 +42,6 @@ static const struct vnode_ops tmpfs_ops;
 
 void tmpfs_module_init(void)
 {
-    pcache_ensure_init();
     struct slab_provider pp = vfs_page_provider();
     slab_init(&fs_cache, "tmpfs", sizeof(struct tmpfs), pp);
     slab_init(&node_cache, "tmpfs_node", sizeof(struct tnode), pp);

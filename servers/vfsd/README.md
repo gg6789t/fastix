@@ -7,7 +7,7 @@ decisions: `docs/adr/0003-vfsd-core.md`, `docs/adr/0004-initramfs-and-exec.md`,
 `docs/adr/0005-page-cache-and-blk-dma.md`.
 
 - **How it runs:** `procd` starts it as a system process (PID 2) with `initramfs.cpio` mapped
-  read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 16 MB page-cache window at
+  read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 128 MB page-cache window at
   `FASTIX_VFSD_PCACHE_BASE`. At startup `vfsd` initializes the unified page cache, unpacks
   `initramfs.cpio` into the root `tmpfs`, mounts `devfs` on `/dev` and `procfs` on `/proc`, then
   serves client calls and pulls `procd` work items.

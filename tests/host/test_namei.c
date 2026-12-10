@@ -18,6 +18,7 @@
 
 #include "../../servers/vfsd/namei.h"
 #include "../../servers/vfsd/tmpfs.h"
+#include "host_pcache.h"
 
 #define SEEDS 200
 #define STEPS 400
@@ -370,12 +371,14 @@ static void run_seed(struct vnode *mountpoint, const char *hostdir)
     CHECK(vfs_umount(fsroot) == 0); /* fails with EBUSY if any walk leaked a reference */
     struct tmpfs_stats ts = tmpfs_stats();
     CHECK(ts.pages == 0);
+    CHECK(host_pcache_live() == 0);
 }
 
 int main(void)
 {
     char tmpl[] = "/tmp/fastix_namei_XXXXXX";
     CHECK(mkdtemp(tmpl) != NULL);
+    host_pcache_init();
     tmpfs_module_init();
     struct vnode *base, *mp;
     struct mount *m;

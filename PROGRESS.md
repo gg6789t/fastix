@@ -12,6 +12,7 @@
 - [ ] 4F `ext2`: read/write `ext2` on `virtio_blk`, reboot persistence verified across two QEMU boots, unlinked-but-open files freed on last close.
 
 ## Done Log
+- 2026-12-10: Fixed review findings in Phase 4E (ADR 0005 update): `procd` wrote into clean `MAP_SHARED` file pages without telling `vfsd` (changes never reached the disk) and failed with `-EFAULT` on not-yet-loaded file pages; it now pages them in through `vfsd` and the call repeats (`-FASTIX_EPAGEIN`, `vms_user_check` before pipe/eventfd reads and `wait4`/`waitid`). `pcache` now marks pages clean before writeback (a change during writeback was lost) and `sync` cannot loop on a failing page; the cache window grew to 128 MB with a 4 MB disk reserve (16 MB of `tmpfs` used to starve `/dev/vda`); the test-only frame backend and hard-coded 4096 left `vfsd` (`tests/host/host_pcache.c`); `MMAP_OPEN` reuses its work item for `MMAP_CLOSE` (no vnode leak on `-ENOMEM`). Verified: `tools/check.sh` ALL CHECKS PASSED (0 Fastix warnings; host 13/13 with new writeback-race, failing-sync and RAM-only-limit checks; QEMU 62/62 with 2 new tests: procd page-in for pipe/eventfd/`wait4` and `/dev/vda` `msync`, a 20 MB `tmpfs` file); 4 planted bugs caught (each old bug put back).
 - 2026-12-10: **Phase 4E done**: evaluated sDDF (`docs/adr/0005-page-cache-and-blk-dma.md`), built unified page cache (`servers/vfsd/pcache.{h,c}`, `servers/procd/fmap.{h,c}`), migrated `tmpfs` and `/dev/vda` onto it, added file-backed `mmap`/`msync` + `fsync`/`fdatasync`/`sync`/`syncfs` (`MAP_SHARED`/`MAP_PRIVATE` coherency, COW, `SIGBUS` on EOF/`ftruncate`, `WRPROTECT` dirty re-arming), upgraded `virtio_blk` to direct page-cache DMA (`BLK_OP_DMA_READ`/`WRITE`/`FLUSH`, guarded by `BLK_BADGE_DMA`), and shrunk `tools/rules_allow.txt` by 1 (`virtio_blk/main.c handle_req`). Verified via `tools/check.sh` (host 13/13, QEMU 60/60, 0 leaks, 5 planted bugs caught).
 - 2026-12-10: Added post-v1.0 Phase 12 (foreign driver hosts) to `AGENTS.md`: NetBSD rump drivers in the base image, DDE Linux as an optional package never in the base image; each driver isolated and speaking the native driver protocol; seL4-ecosystem drivers (`util_libs`, sDDF; BSD files only in base) come first as the first users of the driver host framework; license, DMA/IOMMU, and new image budget decisions go in ADRs. Phases 11–12 are required (not optional) and come after the v1.0 tag. Plan only, no code.
 - 2026-12-10: Added post-v1.0 Phase 11 (native Clang/LLVM toolchain) to `AGENTS.md` Section 12, with prerequisites, steps 11A–11F, and exit criteria; Section 8.6 now points to it. Step 11A adds a real `aarch64-unknown-fastix` target to LLVM/Clang (no pretending to be Linux). Plan only, no code.
@@ -36,7 +37,7 @@
 - `tools/rules_allow.txt` lists 53 functions over 50 lines, `servers/vfsd/procfs.c` (876 lines), and 4 files with ARM-only code outside `arch/` (must move before the x86_64 port). Split/move them when next touched and delete their entries.
 - `procd` keeps thread records, reply objects, and other slab pages at their peak size (warm pools, never shrunk). Zero-leak tests must warm them to the same peak before the "before" snapshot, or pool growth looks like a leak.
 - On QEMU `virt`, 512-byte VirtIO-MMIO slots pack 8 per 4 KB page (`0x0a003000..0x0a003fff`), so `virtio_rng` and `virtio_blk` share a copy of that 4 KB MMIO page cap (isolated from PL011, PL031, GIC, and all RAM/DMA).
-- `procd` syscalls (`vms_read`/`vms_write_user`) return `-EFAULT` if given an unfaulted file-backed `mmap` address (touching the page from user space first faults it in cleanly).
+- File-backed buffers in `procd` calls are paged in and the call repeated (`-FASTIX_EPAGEIN`, ADR 0005), except: a robust-futex list walked at thread exit skips a word on a clean `MAP_SHARED` file page, a futex on a `MAP_SHARED` file page loses its waiters if the page is evicted, and a pipe write whose source page is evicted mid-way returns a short count.
 - `vfsd` memory is never returned to `procd` (slab caches and the client table keep their pages); 1024 FDs per process (no `RLIMIT_NOFILE` yet).
 - Permission checks ignore supplementary groups; no `chown`, `utimensat`, `mknod`/FIFOs, `O_TMPFILE`/`O_PATH` yet; atime is not updated.
 - `read`/`write` on pipes ask `vfsd` first and then `procd` (one extra IPC) until Phase 5's FD-owner cache in `libfastix_sys`.
@@ -48,11 +49,11 @@
 | Item | Measured | Budget |
 | :--- | :--- | :--- |
 | seL4 kernel `.text` + `.rodata` | 225,652 B | <= 250 KB |
-| `procd` own `.text` + `.rodata` (excl. embedded `devd`, `vfsd`, `initramfs.cpio`) | 94,892 B | <= 192 KB |
+| `procd` own `.text` + `.rodata` (excl. embedded `devd`, `vfsd`, `initramfs.cpio`) | 95,924 B | <= 192 KB |
 | `devd` `.text` + `.rodata` (pure code; drivers live in `initramfs.cpio`) | 19,243 B | <= 32 KB |
-| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `cpiofs` + `devfs` + `procfs`) | 54,972 B | <= 160 KB |
+| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `cpiofs` + `devfs` + `procfs`) | 55,052 B | <= 160 KB |
 | Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2.2 KB, `rtc_pl031` 0.2 KB, `virtio_rng` 3.7 KB, `virtio_blk` 4.1 KB, `fault_test` 0.2 KB | <= 32 KB each |
 | `initramfs.cpio` (4 user ELFs + 5 driver ELFs + scripts) | 113,608 B (111 KB) | — |
-| Full boot image (`fastix-image.elf`) | 658,408 B (643 KB) | <= 4 MB |
+| Full boot image (`fastix-image.elf`) | 647,144 B (632 KB) | <= 4 MB |
 | Pipe 4 MiB stream (QEMU TCG, not a benchmark) | ~103–112 MB/s | hardware target >= 4 GB/s |
-| All QEMU tests (60 tests), start to finish | ~9.2 s | whole run incl. QEMU start |
+| All QEMU tests (62 tests), start to finish | ~10.7 s | whole run incl. QEMU start |

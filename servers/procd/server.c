@@ -68,6 +68,12 @@ void untake_reply(struct reply_obj *rep)
     current = rep;
 }
 
+/* wait4/waitid reap the child before writing its status: make sure the buffer can be written. */
+static int wait_buf_check(const struct call *c, uint64_t ptr, size_t len)
+{
+    return ptr != 0 ? vms_user_check(c->p->vs, ptr, len, true) : 0;
+}
+
 static enum outcome sys_wait4(struct call *c)
 {
     int32_t wpid = (int32_t)c->arg[0];
@@ -80,7 +86,10 @@ static enum outcome sys_wait4(struct call *c)
     int r = -FASTIX_EINVAL;
     if ((options & ~(uint64_t)(FASTIX_WNOHANG | FASTIX_WUNTRACED | FASTIX_WCONTINUED)) == 0) {
         options |= FASTIX_WEXITED;
-        r = proc_wait(c->p, wpid, options, &child, &status, &child_uid);
+        r = wait_buf_check(c, status_ptr, sizeof(int32_t));
+        if (r == 0) {
+            r = proc_wait(c->p, wpid, options, &child, &status, &child_uid);
+        }
     }
     if (r == 1) {
         struct reply_obj *rep;
@@ -176,6 +185,9 @@ static enum outcome sys_waitid(struct call *c)
     }
     uint32_t child = 0, child_uid = 0;
     int status = 0;
+    if (r == 0) {
+        r = wait_buf_check(c, info_ptr, sizeof(struct fastix_siginfo));
+    }
     if (r == 0) {
         r = proc_wait(c->p, wpid, options, &child, &status, &child_uid);
     }
@@ -606,6 +618,36 @@ void server_kill_by_fault(struct proc *p, int sig, int code, uint64_t addr)
     proc_exit(p, FASTIX_W_SIGNALED(sig));
 }
 
+/* A syscall met a file-backed buffer page procd cannot touch yet (-FASTIX_EPAGEIN, before any
+ * side effect). Load it through vfsd like a page fault; fmap_fault_complete then answers
+ * -EPAGEIN (the stub repeats the call) or -EFAULT (e.g. past end of file). */
+static enum outcome park_pagein(struct call *c)
+{
+    uint64_t addr = 0;
+    bool write = false;
+    int err = -FASTIX_EFAULT;
+    if (vms_take_pagein(c->p->vs, &addr, &write)) {
+        struct reply_obj *rep;
+        err = take_reply(&rep);
+        if (err == 0) {
+            c->t->park_reply = rep;
+            c->t->park_kind = PARK_VFS_FAULT;
+            c->t->vfs_pagein = true;
+            err = fmap_fault_start(c->t, addr, write ? VM_WRITE : VM_READ);
+            if (err == 0) {
+                return OUT_PARKED;
+            }
+            c->t->park_reply = NULL;
+            c->t->park_kind = PARK_NONE;
+            c->t->vfs_pagein = false;
+            untake_reply(rep);
+        }
+    }
+    c->ret[0] = (uint64_t)(int64_t)err;
+    c->nret = 1;
+    return OUT_REPLY;
+}
+
 static enum outcome park_file_fault(struct call *c, uint64_t addr, enum vm_access access)
 {
     struct reply_obj *rep;
@@ -613,6 +655,7 @@ static enum outcome park_file_fault(struct call *c, uint64_t addr, enum vm_acces
     if (err == 0) {
         c->t->park_reply = rep;
         c->t->park_kind = PARK_VFS_FAULT;
+        c->t->vfs_pagein = false;
         err = fmap_fault_start(c->t, addr, access);
         if (err == 0) {
             return OUT_PARKED;
@@ -660,6 +703,23 @@ static enum outcome handle_fault(struct call *c)
     return OUT_NONE;
 }
 
+/* Reads the arguments and runs the syscall; -EPAGEIN parks the caller until vfsd loads the page. */
+static enum outcome run_syscall(struct call *c, seL4_Word len)
+{
+    if (len > CALL_MAX_ARGS) {
+        c->ret[0] = (uint64_t)-FASTIX_EINVAL;
+        return OUT_REPLY;
+    }
+    for (seL4_Word i = 0; i < len; i++) {
+        c->arg[i] = seL4_GetMR((int)i);
+    }
+    enum outcome o = handle_syscall(c);
+    if (o == OUT_REPLY && (int64_t)c->ret[0] == -FASTIX_EPAGEIN) {
+        o = park_pagein(c);
+    }
+    return o;
+}
+
 /* Handles one message. For OUT_REPLY the reply words are in the IPC buffer and *nret says how many. */
 static enum outcome dispatch(seL4_Word badge, seL4_MessageInfo_t info, unsigned *nret)
 {
@@ -692,15 +752,7 @@ static enum outcome dispatch(seL4_Word badge, seL4_MessageInfo_t info, unsigned 
         return fo;
     }
     c.p->ipc_count++;
-    for (seL4_Word i = 0; i < len && i < CALL_MAX_ARGS; i++) {
-        c.arg[i] = seL4_GetMR((int)i);
-    }
-    enum outcome o = OUT_REPLY;
-    if (len > CALL_MAX_ARGS) {
-        c.ret[0] = (uint64_t)-FASTIX_EINVAL;
-    } else {
-        o = handle_syscall(&c);
-    }
+    enum outcome o = run_syscall(&c, len);
     sig_set_active_caller(NULL);
     if (o == OUT_REPLY) {
         if (sig_check_on_return(c.t, c.nret, c.ret)) {

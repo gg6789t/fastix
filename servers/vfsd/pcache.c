@@ -1,6 +1,7 @@
 /* pcache.c - unified page cache for vfsd (see pcache.h). */
 #include <fastix/config.h>
 #include <fastix/errno.h>
+#include <libos/assert.h>
 #include <libos/mem.h>
 #include <libos/slab.h>
 
@@ -13,50 +14,11 @@ static bool initialized;
 static bool slabs_ready;
 static struct slab_cache pc_page_cache;
 static struct slab_cache pc_radix_nodes;
-static struct slab_cache default_frame_cache;
 static struct list_node lru_list;
 static struct list_node dirty_list;
 static uint64_t max_frames;
+static uint64_t max_pinned; /* RAM-only pages may not take the frames kept for disk pages */
 static struct pcache_stats stats;
-
-/* ---- default slab backend (used by hosted tmpfs tests when no backend is given) ---- */
-
-static uint32_t default_next_id = 1;
-static void *default_frames[4096];
-
-static int default_alloc(void *ctx, uint32_t *pc_id_out, void **data_out)
-{
-    (void)ctx;
-    for (uint32_t i = 0; i < 4096u; i++) {
-        uint32_t idx = (default_next_id + i - 1u) % 4096u;
-        if (default_frames[idx] == NULL) {
-            void *p = slab_alloc(&default_frame_cache);
-            if (p == NULL) {
-                return -FASTIX_ENOMEM;
-            }
-            memset(p, 0, PAGE);
-            default_frames[idx] = p;
-            default_next_id = (idx + 1u) % 4096u + 1u;
-            *pc_id_out = idx + 1u;
-            *data_out = p;
-            return 0;
-        }
-    }
-    return -FASTIX_ENOMEM;
-}
-
-static void default_free(void *ctx, uint32_t pc_id, uint64_t mmap_id, uint64_t page_idx,
-                         bool unmap_users)
-{
-    (void)ctx;
-    (void)mmap_id;
-    (void)page_idx;
-    (void)unmap_users;
-    if (pc_id >= 1u && pc_id <= 4096u && default_frames[pc_id - 1u] != NULL) {
-        slab_free(&default_frame_cache, default_frames[pc_id - 1u]);
-        default_frames[pc_id - 1u] = NULL;
-    }
-}
 
 static void init_slabs(void)
 {
@@ -66,36 +28,24 @@ static void init_slabs(void)
     struct slab_provider pp = vfs_page_provider();
     slab_init(&pc_page_cache, "pc_page", sizeof(struct pc_page), pp);
     slab_init(&pc_radix_nodes, "pc_radix", radix_node_size(), pp);
-    slab_init(&default_frame_cache, "pc_def_frame", PAGE, pp);
     slabs_ready = true;
 }
 
-void pcache_init(const struct pcache_backend *be, uint64_t max_pages)
+void pcache_init(const struct pcache_backend *be, uint64_t max_pages, uint64_t max_pinned_pages)
 {
     init_slabs();
     backend = *be;
     max_frames = max_pages;
+    max_pinned = max_pinned_pages;
     list_init(&lru_list);
     list_init(&dirty_list);
     stats = (struct pcache_stats){ 0 };
     initialized = true;
 }
 
-void pcache_ensure_init(void)
-{
-    if (initialized) {
-        return;
-    }
-    struct pcache_backend def = {
-        .alloc_frame = default_alloc,
-        .free_frame = default_free,
-    };
-    pcache_init(&def, 4096u);
-}
-
 void pcache_vnode_init(struct vnode *v, bool pinned)
 {
-    pcache_ensure_init();
+    libos_assert(initialized);
     radix_init(&v->pc_pages, &pc_radix_nodes);
     v->use_pcache = true;
     v->pcache_pinned = pinned;
@@ -137,22 +87,40 @@ static void clear_dirty(struct pc_page *pg)
     stats.dirty_pages--;
 }
 
+/* Charges one new page of `v`: the shared RAM-only limit, then the filesystem's own quota. */
+static int charge_page(struct vnode *v)
+{
+    if (v->pcache_pinned && stats.pinned_pages >= max_pinned) {
+        return -FASTIX_ENOSPC; /* all RAM-only filesystems together are full */
+    }
+    return v->ops->page_charge != NULL ? v->ops->page_charge(v, 1) : 0;
+}
+
+static void uncharge_page(struct vnode *v)
+{
+    if (v->ops->page_charge != NULL) {
+        (void)v->ops->page_charge(v, -1);
+    }
+}
+
 static int flush_one(struct pc_page *pg)
 {
     if (!pg->dirty || pg->v->ops->writepage == NULL) {
         return 0;
     }
-    pg->pin++;
-    int err = pg->v->ops->writepage(pg->v, pg->index, pg->pc_id, pg->data);
-    pg->pin--;
-    if (err != 0) {
-        return err;
-    }
+    /* Mark clean and write-protect BEFORE writing: a change made while the page goes to
+     * disk then faults, marks it dirty again and is saved next time instead of being lost. */
     clear_dirty(pg);
     if (pg->v->mmap_id != 0 && backend.wrprotect != NULL) {
         backend.wrprotect(backend.ctx, pg->v->mmap_id, pg->index);
     }
-    return 0;
+    pg->pin++;
+    int err = pg->v->ops->writepage(pg->v, pg->index, pg->pc_id, pg->data);
+    pg->pin--;
+    if (err != 0) {
+        pcache_mark_dirty(pg);
+    }
+    return err;
 }
 
 static void detach_and_free(struct pc_page *pg, bool unmap_users)
@@ -162,10 +130,10 @@ static void detach_and_free(struct pc_page *pg, bool unmap_users)
     clear_dirty(pg);
     if (pg->evictable) {
         list_remove(&pg->lru_link);
+    } else {
+        stats.pinned_pages--;
     }
-    if (v->ops->page_charge != NULL) {
-        (void)v->ops->page_charge(v, -1);
-    }
+    uncharge_page(v);
     backend.free_frame(backend.ctx, pg->pc_id, v->mmap_id, pg->index, unmap_users);
     stats.live_pages--;
     slab_free(&pc_page_cache, pg);
@@ -222,11 +190,9 @@ static int alloc_frame_slot(uint32_t *pc_id_out, void **data_out)
 /* Allocates, optionally loads from backing store, and inserts a new page at `index`. */
 static int load_new_page(struct vnode *v, uint64_t index, bool skip_read, struct pc_page **out)
 {
-    if (v->ops->page_charge != NULL) {
-        int cerr = v->ops->page_charge(v, 1);
-        if (cerr != 0) {
-            return cerr;
-        }
+    int cerr = charge_page(v);
+    if (cerr != 0) {
+        return cerr;
     }
     uint32_t pc_id = 0;
     void *data = NULL;
@@ -237,9 +203,7 @@ static int load_new_page(struct vnode *v, uint64_t index, bool skip_read, struct
         err = -FASTIX_ENOMEM;
     }
     if (err != 0) {
-        if (v->ops->page_charge != NULL) {
-            (void)v->ops->page_charge(v, -1);
-        }
+        uncharge_page(v);
         return err;
     }
     *pg = (struct pc_page){
@@ -259,9 +223,7 @@ static int load_new_page(struct vnode *v, uint64_t index, bool skip_read, struct
     if (err != 0) {
         backend.free_frame(backend.ctx, pc_id, 0, 0, false);
         slab_free(&pc_page_cache, pg);
-        if (v->ops->page_charge != NULL) {
-            (void)v->ops->page_charge(v, -1);
-        }
+        uncharge_page(v);
         return err;
     }
     pg->pin = 0;
@@ -269,6 +231,8 @@ static int load_new_page(struct vnode *v, uint64_t index, bool skip_read, struct
     stats.misses++;
     if (pg->evictable) {
         list_push_back(&lru_list, &pg->lru_link);
+    } else {
+        stats.pinned_pages++;
     }
     *out = pg;
     return 0;
@@ -445,25 +409,29 @@ int pcache_sync_vnode(struct vnode *v)
 
 int pcache_sync_mount(const struct mount *m)
 {
+    /* Work from a private list: a page whose write fails goes back on dirty_list, not here,
+     * so the loop always ends. */
+    struct list_node todo;
+    struct list_node *n;
+    list_init(&todo);
+    while ((n = list_pop(&dirty_list)) != NULL) {
+        list_push_back(&todo, n);
+    }
     int first_err = 0;
-    struct list_node *n = dirty_list.next;
-    while (n != &dirty_list) {
-        struct list_node *next = n->next;
+    while ((n = list_pop(&todo)) != NULL) {
+        list_push_back(&dirty_list, n); /* still dirty until flush_one says otherwise */
         struct pc_page *pg = LIST_ENTRY(n, struct pc_page, dirty_link);
-        if (m == NULL || pg->v->mnt == m) {
-            struct vnode *v = pg->v;
-            int err = flush_one(pg);
-            if (err != 0 && first_err == 0) {
-                first_err = err;
-            }
-            if (err == 0 && v->ops->sync != NULL) {
-                err = v->ops->sync(v);
-                if (err != 0 && first_err == 0) {
-                    first_err = err;
-                }
-            }
+        if (m != NULL && pg->v->mnt != m) {
+            continue;
         }
-        n = next;
+        struct vnode *v = pg->v;
+        int err = flush_one(pg);
+        if (err == 0 && v->ops->sync != NULL) {
+            err = v->ops->sync(v);
+        }
+        if (err != 0 && first_err == 0) {
+            first_err = err;
+        }
     }
     return first_err;
 }

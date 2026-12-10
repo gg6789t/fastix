@@ -109,7 +109,9 @@ static inline uint32_t fastix_fdexp_obj(uint32_t owner, uint32_t index)
 #define FASTIX_VFSD_EXEC_BASE      0x0000100100000000ULL
 #define FASTIX_VFSD_EXEC_MAX       (4ULL << 20)
 #define FASTIX_VFSD_PCACHE_BASE    0x0000100200000000ULL
-#define FASTIX_PCACHE_MAX_FRAMES   4096u
+#define FASTIX_PCACHE_MAX_FRAMES   32768u /* 128 MB window in vfsd */
+/* Page-cache frames RAM-only (tmpfs) pages can never take, so disk I/O always has frames. */
+#define FASTIX_PCACHE_DISK_RESERVE 1024u
 #define FASTIX_VFSD_PCACHE_SIZE    ((uint64_t)FASTIX_PCACHE_MAX_FRAMES * FASTIX_PAGE_SIZE)
 
 /* vfsd's view of client slot s: I/O windows, then the procinfo page, then the FD export. */
@@ -140,6 +142,8 @@ _Static_assert(FASTIX_VFSD_EXEC_BASE + FASTIX_VFSD_EXEC_MAX <= FASTIX_VFSD_PCACH
                "vfsd exec buffer overlaps page cache");
 _Static_assert(FASTIX_VFSD_PCACHE_BASE + FASTIX_VFSD_PCACHE_SIZE <= FASTIX_VFSD_CLIENT_BASE,
                "vfsd page cache overlaps client pages");
+_Static_assert(FASTIX_PCACHE_DISK_RESERVE < FASTIX_PCACHE_MAX_FRAMES,
+               "page-cache disk reserve leaves no frames for tmpfs");
 _Static_assert(FASTIX_VFSD_CLIENT_BASE +
                        (unsigned long long)FASTIX_VFS_MAX_CLIENTS * FASTIX_VFSD_CLIENT_STRIDE <=
                    0x0000800000000000ULL,

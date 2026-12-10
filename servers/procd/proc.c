@@ -653,8 +653,14 @@ void proc_wake_waiter(struct proc *parent)
         }
         uint32_t child_pid = 0, child_uid = 0;
         int status = 0;
-        int r = proc_wait(parent, t->wait_pid, t->wait_options | FASTIX_WNOHANG, &child_pid,
+        size_t blen = t->park_kind == PARK_WAITID ? sizeof(struct fastix_siginfo) : sizeof(int32_t);
+        /* Check before reaping: -EPAGEIN makes the caller repeat wait4/waitid, child kept. */
+        int r = t->wait_status_ptr != 0 ? vms_user_check(parent->vs, t->wait_status_ptr, blen, true)
+                                        : 0;
+        if (r == 0) {
+            r = proc_wait(parent, t->wait_pid, t->wait_options | FASTIX_WNOHANG, &child_pid,
                           &status, &child_uid);
+        }
         if (r == 0 && child_pid == 0) {
             continue;
         }

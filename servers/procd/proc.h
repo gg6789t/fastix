@@ -101,6 +101,7 @@ struct thread {
 
     /* Parked file-backed mmap / page fault / msync arguments (fmap.c). */
     uint64_t vfs_req_a[5];
+    bool vfs_pagein; /* PARK_VFS_FAULT for a syscall buffer: answer -EPAGEIN, not a resume */
 
     /* Parked execve / posix_spawn waiting for the active exec_load slot. */
     struct list_node exec_link;
