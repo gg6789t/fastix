@@ -13,10 +13,11 @@
 #include <sel4/sel4.h>
 
 #include "devfs.h"
+#include "pcache.h"
 #include "vfsd.h"
 
-#define SECTOR_SIZE  FASTIX_BLK_SECTOR_SIZE
-#define SECTOR_WORDS (SECTOR_SIZE / sizeof(uint64_t))
+#define SECTOR_SIZE    FASTIX_BLK_SECTOR_SIZE
+#define SECTS_PER_PAGE (FASTIX_PAGE_SIZE / SECTOR_SIZE)
 
 enum dev_kind {
     DEV_ROOT = 0,
@@ -302,7 +303,7 @@ static int64_t console_read(uint8_t *dst, size_t len)
     return (int64_t)got;
 }
 
-/* ---- virtio_blk (/dev/vda) ---- */
+/* ---- virtio_blk (/dev/vda, backed by unified page cache + direct DMA) ---- */
 
 static int blk_refresh_size(struct vnode *v)
 {
@@ -327,35 +328,65 @@ static int blk_refresh_size(struct vnode *v)
     return 0;
 }
 
-static int blk_read_sector(uint64_t sector, uint8_t buf[SECTOR_SIZE])
+static int blk_dma_page(struct vnode *v, uint64_t page_idx, uint32_t pc_id, bool is_write)
 {
-    seL4_SetMR(0, sector);
-    seL4_MessageInfo_t r =
-        seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_READ, 0, 0, 1));
-    int64_t rc = (int64_t)seL4_GetMR(0);
-    if (rc != 0) {
-        return (int)rc;
+    int err = blk_refresh_size(v);
+    if (err != 0) {
+        return err;
     }
-    if (seL4_MessageInfo_get_length(r) < 1u + SECTOR_WORDS) {
-        return -FASTIX_EIO;
+    uint64_t total_sectors = (uint64_t)v->size / SECTOR_SIZE;
+    uint64_t start_sector = page_idx * SECTS_PER_PAGE;
+    if (start_sector >= total_sectors) {
+        return -FASTIX_EINVAL;
     }
-    for (size_t i = 0; i < SECTOR_WORDS; i++) {
-        uint64_t w = seL4_GetMR((int)(1u + i));
-        memcpy(buf + i * sizeof(uint64_t), &w, sizeof(uint64_t));
+    uint64_t count = total_sectors - start_sector;
+    if (count > SECTS_PER_PAGE) {
+        count = SECTS_PER_PAGE;
     }
-    return 0;
+    uint64_t pmr[2] = { pc_id, is_write ? 1u : 0u };
+    int64_t brc = procd_call(FASTIX_SRV_PCACHE_DMA_BEGIN, 2, pmr);
+    if (brc != 0) {
+        return (int)brc;
+    }
+    seL4_SetCap(0, fastix_cptr_l1(FASTIX_CAP_PCACHE_XFER));
+    seL4_SetMR(0, start_sector);
+    seL4_SetMR(1, count);
+    seL4_SetMR(2, 0);
+    seL4_Word op = is_write ? BLK_OP_DMA_WRITE : BLK_OP_DMA_READ;
+    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(op, 0, 1, 3));
+    int64_t drc = (int64_t)seL4_GetMR(0);
+    int64_t erc = procd_call(FASTIX_SRV_PCACHE_DMA_END, 2, pmr);
+    return drc != 0 ? (int)drc : (int)erc;
 }
 
-static int blk_write_sector(uint64_t sector, const uint8_t buf[SECTOR_SIZE])
+static int d_readpage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, void *buf)
 {
-    seL4_SetMR(0, sector);
-    for (size_t i = 0; i < SECTOR_WORDS; i++) {
-        uint64_t w = 0;
-        memcpy(&w, buf + i * sizeof(uint64_t), sizeof(uint64_t));
-        seL4_SetMR((int)(1u + i), w);
+    (void)buf;
+    if (D(v)->kind != DEV_VDA) {
+        return -FASTIX_EINVAL;
     }
-    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK),
-                    seL4_MessageInfo_new(BLK_OP_WRITE, 0, 0, 1u + SECTOR_WORDS));
+    return blk_dma_page(v, page_idx, pc_id, false);
+}
+
+static int d_writepage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf)
+{
+    (void)buf;
+    if (D(v)->kind != DEV_VDA) {
+        return -FASTIX_EINVAL;
+    }
+    return blk_dma_page(v, page_idx, pc_id, true);
+}
+
+static int d_sync(struct vnode *v)
+{
+    if (D(v)->kind != DEV_VDA) {
+        return 0;
+    }
+    int err = ensure_drv(FASTIX_DRV_BLK);
+    if (err != 0) {
+        return err;
+    }
+    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_FLUSH, 0, 0, 0));
     return (int)(int64_t)seL4_GetMR(0);
 }
 
@@ -365,27 +396,7 @@ static int64_t vda_read(struct vnode *v, uint64_t off, uint8_t *dst, size_t len)
     if (err != 0) {
         return err;
     }
-    if (off >= (uint64_t)v->size) {
-        return 0;
-    }
-    if (len > (uint64_t)v->size - off) {
-        len = (size_t)((uint64_t)v->size - off);
-    }
-    uint8_t sec[SECTOR_SIZE];
-    size_t done = 0;
-    while (done < len) {
-        uint64_t pos = off + done;
-        uint64_t sidx = pos / SECTOR_SIZE;
-        size_t in = (size_t)(pos % SECTOR_SIZE);
-        size_t n = SECTOR_SIZE - in < len - done ? SECTOR_SIZE - in : len - done;
-        err = blk_read_sector(sidx, sec);
-        if (err != 0) {
-            return done > 0 ? (int64_t)done : err;
-        }
-        memcpy(dst + done, sec + in, n);
-        done += n;
-    }
-    return (int64_t)done;
+    return pcache_read(v, off, dst, len);
 }
 
 static int64_t vda_write(struct vnode *v, uint64_t off, const uint8_t *src, size_t len)
@@ -394,35 +405,7 @@ static int64_t vda_write(struct vnode *v, uint64_t off, const uint8_t *src, size
     if (err != 0) {
         return err;
     }
-    if (off >= (uint64_t)v->size) {
-        return -FASTIX_ENOSPC;
-    }
-    if (len > (uint64_t)v->size - off) {
-        len = (size_t)((uint64_t)v->size - off);
-    }
-    uint8_t sec[SECTOR_SIZE];
-    size_t done = 0;
-    while (done < len) {
-        uint64_t pos = off + done;
-        uint64_t sidx = pos / SECTOR_SIZE;
-        size_t in = (size_t)(pos % SECTOR_SIZE);
-        size_t n = SECTOR_SIZE - in < len - done ? SECTOR_SIZE - in : len - done;
-        if (in != 0 || n != SECTOR_SIZE) {
-            err = blk_read_sector(sidx, sec);
-            if (err != 0) {
-                return done > 0 ? (int64_t)done : err;
-            }
-            memcpy(sec + in, src + done, n);
-            err = blk_write_sector(sidx, sec);
-        } else {
-            err = blk_write_sector(sidx, src + done);
-        }
-        if (err != 0) {
-            return done > 0 ? (int64_t)done : err;
-        }
-        done += n;
-    }
-    return (int64_t)done;
+    return pcache_write(v, off, src, len, (uint64_t)v->size, false);
 }
 
 /* ---- vnode_ops ---- */
@@ -611,7 +594,9 @@ static void d_free(struct vnode *v)
 
 static void d_destroy(struct vnode *root)
 {
-    slab_free(&devfs_cache, D(root)->fs);
+    struct devfs_inst *fs = D(root)->fs;
+    pcache_drop_vnode(&fs->nodes[DEV_VDA].v);
+    slab_free(&devfs_cache, fs);
 }
 
 static const struct vnode_ops devfs_ops = {
@@ -628,6 +613,9 @@ static const struct vnode_ops devfs_ops = {
     .truncate = d_truncate,
     .readlink = d_readlink,
     .readdir = d_readdir,
+    .readpage = d_readpage,
+    .writepage = d_writepage,
+    .sync = d_sync,
     .free = d_free,
     .destroy = d_destroy,
 };
@@ -658,6 +646,7 @@ int devfs_new(const struct cred *cr, struct vnode **root)
         n->v.ctime = now;
         n->v.ops = &devfs_ops;
     }
+    pcache_vnode_init(&fs->nodes[DEV_VDA].v, false); /* disk-backed, evictable */
     fs->nodes[DEV_ROOT].v.refs = 1;
     *root = &fs->nodes[DEV_ROOT].v;
     return 0;

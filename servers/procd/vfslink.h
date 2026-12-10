@@ -63,4 +63,14 @@ uint32_t vfslink_fd_word(const struct proc *p, int32_t fd);
 /* Handles a FASTIX_BADGE_SERVER call from vfsd; reply words go to the IPC buffer. */
 void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret);
 
+/* Generic work-item helpers used by fmap.c (MMAP_OPEN, MMAP_CLOSE, MMAP_FAULT, MSYNC). */
+struct vfs_work;
+struct vfs_work *vfslink_work_alloc(void);
+void vfslink_work_free(struct vfs_work *w);
+void vfslink_enqueue_raw(struct vfs_work *w, uint32_t kind, const struct proc *p,
+                         const struct thread *waiter, const uint64_t a[4]);
+LIBOS_MUST_CHECK int vfslink_enqueue_args(uint32_t kind, const struct proc *p,
+                                          const struct thread *waiter, const uint64_t a[4]);
+void vfslink_reply_waiter(uint32_t pid, uint32_t tid, int64_t val);
+
 #endif /* PROCD_VFSLINK_H */

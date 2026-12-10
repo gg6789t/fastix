@@ -426,6 +426,7 @@ _Noreturn void prog_main(uint64_t *sp)
     run_dev_tests();
     run_vfs_tests();
     run_fs4d_tests();
+    run_pcache_tests();
     kprint_str("vmtest: failures=");
     kprint_u64((uint64_t)failures);
     kprint_str("\n");

@@ -38,4 +38,20 @@ LIBOS_MUST_CHECK int vm_add_vma_page(struct vmspace *vs, const struct vma *v, ui
 /* Gives `pg` a private copy of its shared frame. Returns 0 or -errno. */
 LIBOS_MUST_CHECK int vm_cow_copy(struct vmspace *vs, struct page *pg, uint32_t prot);
 
+/* Internal page & VMA primitives shared with vm_user.c (file-backed mmap & special mappings). */
+LIBOS_MUST_CHECK int vm_page_add_ex(struct vmspace *vs, uint64_t addr, struct frame *f,
+                                    uint32_t prot, bool shared, bool is_file, bool file_dirty);
+void vm_page_remove(struct vmspace *vs, struct page *pg);
+LIBOS_MUST_CHECK int vm_page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool shared,
+                                   bool is_file, bool *changed);
+LIBOS_MUST_CHECK int vm_vma_new_file(struct vmspace *vs, uint64_t start, uint64_t end,
+                                     uint32_t prot, uint32_t flags, struct file_map *fmap,
+                                     uint64_t file_off);
+uint64_t vm_page_round(uint64_t len);
+bool vm_user_range_ok(uint64_t addr, uint64_t size);
+bool vm_overlaps_special(const struct vmspace *vs, uint64_t start, uint64_t end);
+bool vm_range_is_free(const struct vmspace *vs, uint64_t start, uint64_t end);
+uint64_t vm_find_free(const struct vmspace *vs, uint64_t size);
+bool vm_access_allowed(uint32_t prot, enum vm_access access);
+
 #endif /* PROCD_VM_INTERNAL_H */

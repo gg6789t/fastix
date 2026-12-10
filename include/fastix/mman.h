@@ -22,4 +22,9 @@
 #define FASTIX_MAP_STACK           0x20000
 #define FASTIX_MAP_FIXED_NOREPLACE 0x100000
 
+/* msync() flags (match musl <sys/mman.h>). */
+#define FASTIX_MS_ASYNC      1
+#define FASTIX_MS_INVALIDATE 2
+#define FASTIX_MS_SYNC       4
+
 #endif /* FASTIX_MMAN_H */

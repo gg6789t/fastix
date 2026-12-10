@@ -21,18 +21,30 @@
 #include "frame.h"
 #include "kobj.h"
 
-#define VMA_SPECIAL 0x1u /* set up by procd (VDSO, info page, IPC buffer): fork skips it */
-#define VMA_HEAP    0x2u /* part of the brk heap */
-#define VMA_SHARED  0x4u /* MAP_SHARED: stays shared and writable across fork */
+#define VMA_SPECIAL  0x1u  /* set up by procd (VDSO, info page, IPC buffer): fork skips it */
+#define VMA_HEAP     0x2u  /* part of the brk heap */
+#define VMA_SHARED   0x4u  /* MAP_SHARED: stays shared and writable across fork */
+#define VMA_FILE     0x8u  /* file-backed mapping (fmap != NULL) */
+#define VMA_MAYWRITE 0x10u /* MAP_SHARED file opened O_RDWR: mprotect(PROT_WRITE) allowed */
+
+#define VM_FAULT_OK        0
+#define VM_FAULT_SIGNAL    1
+#define VM_FAULT_NEED_FILE 2 /* file-backed fault: caller must ask vfsd asynchronously */
 
 struct anon_shm;
+struct file_map;
+struct vmspace;
 
 struct vma {
-    struct rnode node;    /* [start, end), page aligned */
-    uint32_t prot;        /* FASTIX_PROT_* */
-    uint32_t flags;       /* VMA_* */
-    struct anon_shm *shm; /* backing object when VMA_SHARED, else NULL */
-    uint64_t shm_off;     /* byte offset into shm at node.start */
+    struct rnode node;          /* [start, end), page aligned */
+    struct vmspace *vs;         /* owning address space */
+    uint32_t prot;              /* FASTIX_PROT_* */
+    uint32_t flags;             /* VMA_* */
+    struct anon_shm *shm;       /* backing object when anonymous VMA_SHARED, else NULL */
+    uint64_t shm_off;           /* byte offset into shm at node.start */
+    struct file_map *fmap;      /* backing file object when VMA_FILE, else NULL */
+    uint64_t file_off;          /* byte offset into file at node.start */
+    struct list_node fmap_link; /* linked in fmap->vmas while VMA_FILE */
 };
 
 struct page {
@@ -42,6 +54,7 @@ struct page {
     bool mapped;   /* hardware mapping state, so changes are only made when needed */
     bool writable;
     bool exec;
+    bool file_dirty; /* VMA_FILE | VMA_SHARED: vfsd notified of write; may map writable */
 };
 
 struct vmspace {
@@ -111,6 +124,31 @@ LIBOS_MUST_CHECK int vms_add_special(struct vmspace *vs, uint64_t addr, struct f
  * created on first touch (I/O windows). Takes its own reference on `shm`. */
 LIBOS_MUST_CHECK int vms_add_special_shm(struct vmspace *vs, uint64_t addr, uint64_t len,
                                          uint32_t prot, struct anon_shm *shm);
+
+/* Reserves a special VMA range without mapping pages (used for vfsd's page-cache window). */
+LIBOS_MUST_CHECK int vms_reserve_special(struct vmspace *vs, uint64_t addr, uint64_t len,
+                                         uint32_t prot);
+
+/* Maps/unmaps one page inside a reserved special VMA, and queries its mapped cap. */
+LIBOS_MUST_CHECK int vms_map_special_page(struct vmspace *vs, uint64_t addr, struct frame *f,
+                                          uint32_t prot);
+void vms_unmap_special_page(struct vmspace *vs, uint64_t addr);
+seL4_CPtr vms_special_page_cap(const struct vmspace *vs, uint64_t addr);
+
+/* File-backed mmap / fault / msync / reverse-unmap helpers (fmap.c / vm_user.c). */
+int vms_check_mmap_file_args(const struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot,
+                             uint32_t flags, uint64_t offset);
+LIBOS_MUST_CHECK int vms_mmap_file_finish(struct vmspace *vs, uint64_t addr, uint64_t len,
+                                          uint32_t prot, uint32_t flags, struct file_map *fmap,
+                                          uint64_t file_off, bool may_write, uint64_t *out);
+int vms_fault_file_info(const struct vmspace *vs, uint64_t addr, uint64_t *vnode_id,
+                        uint64_t *page_idx, bool *is_shared);
+LIBOS_MUST_CHECK int vms_fault_file_finish(struct vmspace *vs, uint64_t addr, enum vm_access access,
+                                           struct frame *f);
+void vms_unmap_file_range(struct vma *v, uint64_t from_file_page, const struct frame *only_frame);
+void vms_wrprotect_file_page(struct vma *v, uint64_t file_page);
+int vms_msync_check(const struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t flags,
+                    uint64_t *end_out);
 
 /* Removes special VMAs (and their pages) in [addr, addr + len). */
 void vms_remove_special(struct vmspace *vs, uint64_t addr, uint64_t len);

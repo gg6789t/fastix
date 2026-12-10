@@ -13,6 +13,7 @@
 #include "cpiofs.h"
 #include "devfs.h"
 #include "fsops.h"
+#include "pcache.h"
 #include "procfs.h"
 #include "tmpfs.h"
 #include "vfsd.h"
@@ -119,6 +120,43 @@ void work_drain(void)
     }
 }
 
+/* ---- page cache backend (procd physical frames) ---- */
+
+static int pc_be_alloc(void *ctx, uint32_t *pc_id_out, void **data_out)
+{
+    (void)ctx;
+    int64_t rc = procd_call(FASTIX_SRV_PCACHE_ALLOC, 0, NULL);
+    if (rc != 0) {
+        return (int)rc;
+    }
+    uint32_t pc_id = (uint32_t)seL4_GetMR(1);
+    *pc_id_out = pc_id;
+    *data_out = (void *)(uintptr_t)fastix_vfsd_pcache_addr(pc_id);
+    return 0;
+}
+
+static void pc_be_free(void *ctx, uint32_t pc_id, uint64_t mmap_id, uint64_t page_idx,
+                       bool unmap_users)
+{
+    (void)ctx;
+    uint64_t mr[4] = { pc_id, mmap_id, page_idx, unmap_users ? 1u : 0u };
+    (void)procd_call(FASTIX_SRV_PCACHE_FREE, 4, mr);
+}
+
+static void pc_be_invalidate(void *ctx, uint64_t mmap_id, uint64_t from_page)
+{
+    (void)ctx;
+    uint64_t mr[2] = { mmap_id, from_page };
+    (void)procd_call(FASTIX_SRV_PCACHE_INVALIDATE, 2, mr);
+}
+
+static void pc_be_wrprotect(void *ctx, uint64_t mmap_id, uint64_t page_idx)
+{
+    (void)ctx;
+    uint64_t mr[2] = { mmap_id, page_idx };
+    (void)procd_call(FASTIX_SRV_PCACHE_WRPROTECT, 2, mr);
+}
+
 /* ---- calls from clients ---- */
 
 static int64_t test_stats(void)
@@ -130,6 +168,18 @@ static int64_t test_stats(void)
     seL4_SetMR(3, ts.nodes);
     seL4_SetMR(4, ts.pages);
     seL4_SetMR(5, procfs_live_nodes());
+    return 0;
+}
+
+static int64_t test_pcache_stats(void)
+{
+    work_drain();
+    struct pcache_stats ps = pcache_stats();
+    seL4_SetMR(1, ps.live_pages);
+    seL4_SetMR(2, ps.dirty_pages);
+    seL4_SetMR(3, ps.evictions);
+    seL4_SetMR(4, ps.hits);
+    seL4_SetMR(5, ps.misses);
     return 0;
 }
 
@@ -147,6 +197,10 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_dup:        return sys_dup(c, (int64_t)a[0]);
     case FASTIX_SYS_dup3:       return sys_dup3(c, (int64_t)a[0], (int64_t)a[1], a[2]);
     case FASTIX_SYS_fcntl:      return sys_fcntl(c, (int64_t)a[0], a[1], a[2]);
+    case FASTIX_SYS_fsync:      return fs_fsync(c, a);
+    case FASTIX_SYS_fdatasync:  return fs_fsync(c, a);
+    case FASTIX_SYS_sync:       return fs_sync();
+    case FASTIX_SYS_syncfs:     return fs_syncfs(c, a);
     case FASTIX_SYS_fstat:      return fs_fstat(c, a);
     case FASTIX_SYS_newfstatat: return fs_newfstatat(c, a);
     case FASTIX_SYS_getdents64: return fs_getdents64(c, a);
@@ -167,7 +221,8 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_mount:      return fs_mount(c, a);
     case FASTIX_SYS_umount2:    return fs_umount2(c, a);
 #ifdef FASTIX_TEST_HOOKS
-    case FASTIX_VFS_TEST_STATS: return test_stats();
+    case FASTIX_VFS_TEST_STATS:        return test_stats();
+    case FASTIX_VFS_TEST_PCACHE_STATS: return test_pcache_stats();
 #endif
     default:                    return -FASTIX_ENOSYS;
     }
@@ -194,7 +249,8 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
         return 2;
     }
 #ifdef FASTIX_TEST_HOOKS
-    if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_STATS) {
+    if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_STATS ||
+        seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_PCACHE_STATS) {
         return 6;
     }
 #endif
@@ -220,6 +276,18 @@ static int mount_boot_fs(struct vnode *root, const char *name, size_t nlen, uint
     return err;
 }
 
+static void init_pcache(void)
+{
+    struct pcache_backend pc_be = {
+        .alloc_frame = pc_be_alloc,
+        .free_frame = pc_be_free,
+        .invalidate = pc_be_invalidate,
+        .wrprotect = pc_be_wrprotect,
+    };
+    pcache_init(&pc_be, FASTIX_PCACHE_MAX_FRAMES);
+    fs_mmap_init();
+}
+
 static int setup(void)
 {
     int64_t heap = fastix_sys6(FASTIX_SYS_mmap, 0, HEAP_BYTES, FASTIX_PROT_READ | FASTIX_PROT_WRITE,
@@ -229,6 +297,7 @@ static int setup(void)
     }
     heap_next = (uint8_t *)(uintptr_t)heap;
     heap_end = heap_next + HEAP_BYTES;
+    init_pcache();
     tmpfs_module_init();
     devfs_module_init();
     procfs_module_init();

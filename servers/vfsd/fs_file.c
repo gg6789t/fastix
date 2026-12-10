@@ -1,12 +1,20 @@
-/* fs_file.c - vfsd calls on open FDs (see fsops.h). */
+/* fs_file.c - vfsd calls on open FDs, sync calls, and mmap work items (see fsops.h). */
 #include <fastix/errno.h>
+#include <fastix/mman.h>
 #include <fastix/vfs_proto.h>
+#include <libos/hashtab.h>
 #include <libos/mem.h>
 
 #include "fsops.h"
+#include "pcache.h"
 #include "vfsd.h"
 
 #define DIRENT_HDR 19u /* offsetof(struct fastix_dirent64, d_name) */
+#define MMAP_CAP   1024u
+
+static struct hashtab mmap_tab;
+static struct hashtab_slot mmap_slots[MMAP_CAP];
+static uint64_t next_mmap_id = 1;
 
 /* The vnode behind a vfsd-owned FD, or NULL with *err set. */
 static struct vnode *fd_vnode(const struct client *c, int64_t fd, struct ofd **o, int64_t *err)
@@ -248,4 +256,128 @@ int64_t fs_fchmod(struct client *c, const uint64_t a[6])
     }
     struct cred cr = client_cred(c);
     return fs_chmod_vnode(o->v, &cr, a[1]);
+}
+
+/* ---- fsync / fdatasync / sync / syncfs ---- */
+
+int64_t fs_fsync(struct client *c, const uint64_t a[6])
+{
+    const struct ofd *o = fd_get(c, (int64_t)a[0]);
+    if (o == NULL) {
+        return -FASTIX_EBADF;
+    }
+    if (o->owner != FASTIX_OWNER_VFSD) {
+        return -FASTIX_EINVAL;
+    }
+    return pcache_sync_vnode(o->v);
+}
+
+int64_t fs_sync(void)
+{
+    return pcache_sync_mount(NULL);
+}
+
+int64_t fs_syncfs(struct client *c, const uint64_t a[6])
+{
+    const struct ofd *o = fd_get(c, (int64_t)a[0]);
+    if (o == NULL) {
+        return -FASTIX_EBADF;
+    }
+    if (o->owner != FASTIX_OWNER_VFSD || o->v->mnt == NULL) {
+        return -FASTIX_EINVAL;
+    }
+    return pcache_sync_mount(o->v->mnt);
+}
+
+/* ---- file-backed mmap / msync work items (procd -> vfsd) ---- */
+
+void fs_mmap_init(void)
+{
+    (void)hashtab_init(&mmap_tab, mmap_slots, MMAP_CAP);
+}
+
+int64_t fs_mmap_open(struct client *c, const uint64_t a[4], uint64_t out_extra[4])
+{
+    int64_t fd = (int64_t)(int32_t)a[0];
+    uint32_t prot = (uint32_t)a[1];
+    uint32_t flags = (uint32_t)a[2];
+    const struct ofd *o = fd_get(c, fd);
+    if (o == NULL) {
+        return -FASTIX_EBADF;
+    }
+    if (o->owner != FASTIX_OWNER_VFSD || !o->v->use_pcache) {
+        return -FASTIX_ENODEV;
+    }
+    uint32_t acc = o->flags & FASTIX_O_ACCMODE;
+    bool is_shared = (flags & FASTIX_MAP_TYPE) == FASTIX_MAP_SHARED;
+    if (acc == FASTIX_O_WRONLY ||
+        (is_shared && (prot & FASTIX_PROT_WRITE) && acc != FASTIX_O_RDWR)) {
+        return -FASTIX_EACCES;
+    }
+    struct vnode *v = o->v;
+    if (v->mmap_id == 0) {
+        uint64_t id = next_mmap_id++;
+        int err = hashtab_set(&mmap_tab, id, v, NULL);
+        if (err != 0) {
+            return -FASTIX_ENOMEM;
+        }
+        v->mmap_id = id;
+    }
+    v->mmap_refs++;
+    vnode_get(v);
+    out_extra[0] = v->mmap_id;
+    out_extra[1] = (acc == FASTIX_O_RDWR) ? 1u : 0u;
+    return 0;
+}
+
+int64_t fs_mmap_close(uint64_t vnode_id, uint64_t open_count)
+{
+    struct vnode *v = hashtab_get(&mmap_tab, vnode_id);
+    if (v == NULL) {
+        return 0;
+    }
+    for (uint64_t i = 0; i < open_count && v->mmap_refs > 0; i++) {
+        v->mmap_refs--;
+        if (v->mmap_refs == 0) {
+            (void)hashtab_del(&mmap_tab, vnode_id);
+            v->mmap_id = 0;
+        }
+        vnode_put(v);
+    }
+    return 0;
+}
+
+int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags,
+                      uint64_t out_extra[4])
+{
+    struct vnode *v = hashtab_get(&mmap_tab, vnode_id);
+    if (v == NULL) {
+        return -FASTIX_EINVAL;
+    }
+    if (v->size <= 0 ||
+        page_idx >= ((uint64_t)v->size + FASTIX_PAGE_SIZE - 1u) / FASTIX_PAGE_SIZE) {
+        return -FASTIX_ERANGE; /* past EOF -> procd delivers SIGBUS */
+    }
+    bool is_write = (fault_flags & 1u) != 0;
+    bool is_shared = (fault_flags & 2u) != 0;
+    struct pc_page *pg = NULL;
+    int err = pcache_get_page(v, page_idx, is_write && is_shared, false, &pg);
+    if (err != 0) {
+        return err;
+    }
+    if (is_write && is_shared) {
+        vfs_now(&v->ctime);
+        v->mtime = v->ctime;
+    }
+    out_extra[0] = pg->pc_id;
+    return 0;
+}
+
+int64_t fs_msync(uint64_t vnode_id, uint64_t start_page, uint64_t end_page)
+{
+    struct vnode *v = hashtab_get(&mmap_tab, vnode_id);
+    if (v == NULL) {
+        return 0;
+    }
+    return pcache_sync_range(v, start_page, end_page);
 }

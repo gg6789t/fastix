@@ -13,6 +13,7 @@
 #include <fastix/fs_abi.h>
 #include <fastix/time_abi.h>
 #include <libos/compiler.h>
+#include <libos/radix.h>
 #include <libos/slab.h>
 
 struct vnode;
@@ -57,8 +58,13 @@ struct vnode_ops {
     int (*readlink)(struct vnode *v, char *buf, size_t cap, size_t *len);
     /* Next entry after `cookie` (0 = start, "." and ".." first): 1 found, 0 at the end. */
     int (*readdir)(struct vnode *dir, uint64_t cookie, struct dir_entry *out);
-    void (*free)(struct vnode *v);       /* last reference gone and no links left */
-    void (*destroy)(struct vnode *root); /* frees a whole unmounted filesystem */
+    /* Optional unified page-cache backing ops (NULL for RAM-only or uncached vnodes). */
+    int (*readpage)(struct vnode *v, uint64_t page_idx, uint32_t pc_id, void *buf);
+    int (*writepage)(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf);
+    int (*sync)(struct vnode *v);
+    int (*page_charge)(struct vnode *v, int64_t delta); /* +1 on alloc (-ENOSPC), -1 on free */
+    void (*free)(struct vnode *v);                      /* last reference gone and no links left */
+    void (*destroy)(struct vnode *root);                /* frees a whole unmounted filesystem */
 };
 
 struct vnode {
@@ -73,7 +79,12 @@ struct vnode {
     struct mount *mnt;     /* filesystem it belongs to */
     struct mount *covered; /* mount whose root is mounted on this directory, or NULL */
     const struct vnode_ops *ops;
-    bool transient; /* dynamic vnode (procfs): free immediately when refs reaches 0 */
+    struct radix_tree pc_pages; /* unified page cache: page_idx -> struct pc_page * */
+    uint64_t mmap_id;           /* non-zero while pinned by procd for file-backed mmap */
+    uint32_t mmap_refs;         /* active procd MMAP_OPEN references */
+    bool use_pcache;            /* backed by unified page cache (tmpfs, block, ext2) */
+    bool pcache_pinned;         /* RAM-only (tmpfs): never evict while live */
+    bool transient;             /* dynamic vnode (procfs): free immediately when refs reaches 0 */
 };
 
 struct mount {

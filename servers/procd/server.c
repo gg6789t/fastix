@@ -8,11 +8,13 @@
 #include <fastix/cspace.h>
 #include <fastix/dev_proto.h>
 #include <fastix/errno.h>
+#include <fastix/mman.h>
 #include <fastix/signal_abi.h>
 #include <libos/kprint.h>
 
 #include "devboot.h"
 #include "exec.h"
+#include "fmap.h"
 #include "futex.h"
 #include "images.h"
 #include "pipe.h"
@@ -477,6 +479,9 @@ static enum outcome handle_syscall(struct call *c)
         vms_brk(p->vs, c->arg[0], &c->ret[0]);
         return OUT_REPLY;
     case FASTIX_SYS_mmap: /* addr, len, prot, flags, fd, offset */
+        if (!(c->arg[3] & FASTIX_MAP_ANONYMOUS)) {
+            return park_for_vfs(c, start_mmap_file);
+        }
         err =
             vms_mmap(p->vs, c->arg[0], c->arg[1], (uint32_t)c->arg[2], (uint32_t)c->arg[3], &addr);
         c->ret[0] = err != 0 ? (uint64_t)(int64_t)err : addr;
@@ -488,6 +493,8 @@ static enum outcome handle_syscall(struct call *c)
         c->ret[0] =
             (uint64_t)(int64_t)vms_mprotect(p->vs, c->arg[0], c->arg[1], (uint32_t)c->arg[2]);
         return OUT_REPLY;
+    case FASTIX_SYS_msync:
+        return sys_msync(c);
     case FASTIX_SYS_rt_sigaction:
         c->ret[0] = (uint64_t)(int64_t)sig_sys_action(p, (int)c->arg[0], c->arg[1], c->arg[2]);
         return OUT_REPLY;
@@ -583,7 +590,7 @@ static enum outcome handle_syscall(struct call *c)
     }
 }
 
-static void kill_by_fault(struct proc *p, int sig, int code, uint64_t addr)
+void server_kill_by_fault(struct proc *p, int sig, int code, uint64_t addr)
 {
     last_kill.pid = p->pid;
     last_kill.sig = sig;
@@ -599,6 +606,27 @@ static void kill_by_fault(struct proc *p, int sig, int code, uint64_t addr)
     proc_exit(p, FASTIX_W_SIGNALED(sig));
 }
 
+static enum outcome park_file_fault(struct call *c, uint64_t addr, enum vm_access access)
+{
+    struct reply_obj *rep;
+    int err = take_reply(&rep);
+    if (err == 0) {
+        c->t->park_reply = rep;
+        c->t->park_kind = PARK_VFS_FAULT;
+        err = fmap_fault_start(c->t, addr, access);
+        if (err == 0) {
+            return OUT_PARKED;
+        }
+        c->t->park_reply = NULL;
+        c->t->park_kind = PARK_NONE;
+        untake_reply(rep);
+    }
+    if (!sig_deliver_fault(c->t, FASTIX_SIGBUS, FASTIX_BUS_ADRERR, addr)) {
+        server_kill_by_fault(c->p, FASTIX_SIGBUS, FASTIX_BUS_ADRERR, addr);
+    }
+    return OUT_NONE;
+}
+
 static enum outcome handle_fault(struct call *c)
 {
     int sig = FASTIX_SIGSEGV, code = FASTIX_SEGV_MAPERR;
@@ -612,9 +640,13 @@ static enum outcome handle_fault(struct call *c)
         } else if (arch_fault_is_write(seL4_GetMR(seL4_VMFault_FSR))) {
             access = VM_WRITE;
         }
-        if (vms_fault(c->p->vs, addr, access, &sig, &code) == 0) {
+        int fr = vms_fault(c->p->vs, addr, access, &sig, &code);
+        if (fr == VM_FAULT_OK) {
             c->nret = 0; /* an empty reply resumes the faulting instruction */
             return OUT_REPLY;
+        }
+        if (fr == VM_FAULT_NEED_FILE) {
+            return park_file_fault(c, addr, access);
         }
     } else if (c->label == seL4_Fault_UserException) {
         sig = FASTIX_SIGILL;
@@ -624,7 +656,7 @@ static enum outcome handle_fault(struct call *c)
     if (sig_deliver_fault(c->t, sig, code, addr)) {
         return OUT_NONE; /* user signal handler is now running */
     }
-    kill_by_fault(c->p, sig, code, addr);
+    server_kill_by_fault(c->p, sig, code, addr);
     return OUT_NONE;
 }
 

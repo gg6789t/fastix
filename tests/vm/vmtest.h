@@ -28,5 +28,6 @@ void run_dev_tests(void);
 void run_vfs_tests(void);
 void run_vfs_tests2(void);
 void run_fs4d_tests(void);
+void run_pcache_tests(void);
 
 #endif /* FASTIX_VMTEST_H */

@@ -21,6 +21,7 @@
 #include "cspace.h"
 #include "devboot.h"
 #include "exec.h"
+#include "fmap.h"
 #include "heap.h"
 #include "images.h"
 #include "pipe.h"
@@ -38,15 +39,12 @@ struct vfs_work {
     struct list_node link;
     uint64_t token;
     uint32_t kind;
-    uint32_t slot;        /* client slot the item is about */
-    uint32_t parent_slot; /* NEW: slot whose FDs are copied, or VFSLINK_NO_SLOT */
-    bool cloexec;         /* NEW: leave out the parent's FD_CLOEXEC descriptors */
-    uint32_t pid;         /* client process (NEW, EXEC: checked with gen before starting it) */
+    uint32_t slot; /* client slot the item is about, or VFSLINK_NO_SLOT */
+    uint32_t pid;  /* client process (NEW, EXEC: checked with gen before starting it) */
     uint16_t gen;
-    uint32_t waiter_pid; /* thread parked in PARK_VFS for this item, 0 = none */
+    uint32_t waiter_pid; /* thread parked in PARK_VFS / PARK_VFS_FAULT, 0 = none */
     uint32_t waiter_tid;
-    uint32_t obj[2]; /* INSTALL */
-    uint32_t flags[2];
+    uint64_t arg[4]; /* MR4..MR7 payload (NEW/INSTALL/MMAP_OPEN/MMAP_CLOSE/FAULT/MSYNC) */
 };
 
 /* procd's record of one vfsd client; lives from vfslink_new until vfsd acknowledges EXIT. */
@@ -225,22 +223,51 @@ static void enqueue(struct vfs_work *w)
     wake_vfsd();
 }
 
-static struct vfs_work *work_new(uint32_t kind, const struct proc *p, const struct thread *waiter)
+struct vfs_work *vfslink_work_alloc(void)
 {
-    struct vfs_work *w = slab_alloc(&work_cache);
-    if (w == NULL) {
-        return NULL;
-    }
+    return slab_alloc(&work_cache);
+}
+
+void vfslink_work_free(struct vfs_work *w)
+{
+    slab_free(&work_cache, w);
+}
+
+static void work_fill(struct vfs_work *w, uint32_t kind, const struct proc *p,
+                      const struct thread *waiter, const uint64_t a[4])
+{
+    memset(w, 0, sizeof(*w));
     w->kind = kind;
-    w->slot = p->vfs_slot;
-    w->parent_slot = VFSLINK_NO_SLOT;
-    w->pid = p->pid;
-    w->gen = p->gen;
+    w->slot = p != NULL ? p->vfs_slot : VFSLINK_NO_SLOT;
+    w->pid = p != NULL ? p->pid : 0;
+    w->gen = p != NULL ? p->gen : 0;
     if (waiter != NULL) {
         w->waiter_pid = waiter->proc->pid;
         w->waiter_tid = waiter->tid;
     }
-    return w;
+    if (a != NULL) {
+        for (unsigned i = 0; i < 4; i++) {
+            w->arg[i] = a[i];
+        }
+    }
+}
+
+void vfslink_enqueue_raw(struct vfs_work *w, uint32_t kind, const struct proc *p,
+                         const struct thread *waiter, const uint64_t a[4])
+{
+    work_fill(w, kind, p, waiter, a);
+    enqueue(w);
+}
+
+int vfslink_enqueue_args(uint32_t kind, const struct proc *p, const struct thread *waiter,
+                         const uint64_t a[4])
+{
+    struct vfs_work *w = slab_alloc(&work_cache);
+    if (w == NULL) {
+        return -FASTIX_ENOMEM;
+    }
+    vfslink_enqueue_raw(w, kind, p, waiter, a);
+    return 0;
 }
 
 int vfslink_new(struct proc *p, struct proc *parent, struct thread *waiter, bool cloexec)
@@ -251,44 +278,36 @@ int vfslink_new(struct proc *p, struct proc *parent, struct thread *waiter, bool
         return err;
     }
     p->vfs_slot = slot;
-    struct vfs_work *w = work_new(FASTIX_VFSW_NEW, p, waiter);
-    if (w == NULL) {
+    uint64_t a[4] = { parent != NULL ? parent->vfs_slot : VFSLINK_NO_SLOT, cloexec ? 1u : 0u, 0,
+                      0 };
+    err = vfslink_enqueue_args(FASTIX_VFSW_NEW, p, waiter, a);
+    if (err != 0) {
         client_free(slot);
         p->vfs_slot = VFSLINK_NO_SLOT;
-        return -FASTIX_ENOMEM;
+        return err;
     }
-    w->parent_slot = parent != NULL ? parent->vfs_slot : VFSLINK_NO_SLOT;
-    w->cloexec = cloexec;
     p->start_pending = true;
-    enqueue(w);
     return 0;
 }
 
 int vfslink_exec(struct proc *p)
 {
-    struct vfs_work *w = work_new(FASTIX_VFSW_EXEC, p, NULL);
-    if (w == NULL) {
-        return -FASTIX_ENOMEM;
+    int err = vfslink_enqueue_args(FASTIX_VFSW_EXEC, p, NULL, NULL);
+    if (err == 0) {
+        p->start_pending = true;
     }
-    p->start_pending = true;
-    enqueue(w);
-    return 0;
+    return err;
 }
 
 int vfslink_exec_load(struct thread *caller, const char *path)
 {
-    struct vfs_work *w = work_new(FASTIX_VFSW_EXEC_LOAD, caller->proc, caller);
-    if (w == NULL) {
-        return -FASTIX_ENOMEM;
-    }
     size_t n = 0;
     while (n + 1 < sizeof(exec_path_buf) && path[n] != '\0') {
         exec_path_buf[n] = path[n];
         n++;
     }
     exec_path_buf[n] = '\0';
-    enqueue(w);
-    return 0;
+    return vfslink_enqueue_args(FASTIX_VFSW_EXEC_LOAD, caller->proc, caller, NULL);
 }
 
 void vfslink_exec_release(void)
@@ -348,11 +367,9 @@ void vfslink_exit(struct proc *p)
     struct vfs_client *c = clients[p->vfs_slot];
     struct vfs_work *w = c->exit;
     c->exit = NULL; /* freed when vfsd acknowledges it */
-    *w = (struct vfs_work){ .kind = FASTIX_VFSW_EXIT,
-                            .slot = p->vfs_slot,
-                            .pid = p->pid,
-                            .gen = p->gen,
-                            .parent_slot = VFSLINK_NO_SLOT };
+    *w = (struct vfs_work){
+        .kind = FASTIX_VFSW_EXIT, .slot = p->vfs_slot, .pid = p->pid, .gen = p->gen
+    };
     p->vfs_slot = VFSLINK_NO_SLOT;
     enqueue(w);
 }
@@ -360,17 +377,16 @@ void vfslink_exit(struct proc *p)
 int vfslink_install(struct thread *t, unsigned n, const uint32_t obj[2], const uint32_t flags[2],
                     uint64_t fds_u)
 {
-    struct vfs_work *w = work_new(FASTIX_VFSW_INSTALL, t->proc, t);
-    if (w == NULL) {
-        return -FASTIX_ENOMEM;
-    }
+    uint64_t a[4] = { 0 };
     for (unsigned i = 0; i < n && i < 2; i++) {
-        w->obj[i] = obj[i];
-        w->flags[i] = flags[i];
+        a[i] = obj[i];
+        a[2 + i] = flags[i];
     }
-    t->vfs_fds_u = fds_u;
-    enqueue(w);
-    return 0;
+    int err = vfslink_enqueue_args(FASTIX_VFSW_INSTALL, t->proc, t, a);
+    if (err == 0) {
+        t->vfs_fds_u = fds_u;
+    }
+    return err;
 }
 
 uint32_t vfslink_fd_word(const struct proc *p, int32_t fd)
@@ -390,11 +406,11 @@ static struct proc *live_proc(uint32_t pid, uint16_t gen)
     return (p != NULL && !p->zombie && p->gen == gen) ? p : NULL;
 }
 
-/* Answers the thread parked in PARK_VFS for `w` (if it still waits). */
-static void answer_waiter(const struct vfs_work *w, int64_t val)
+/* Answers the thread parked in PARK_VFS (if it still waits). */
+void vfslink_reply_waiter(uint32_t pid, uint32_t tid, int64_t val)
 {
-    struct proc *wp = w->waiter_pid != 0 ? proc_get(w->waiter_pid) : NULL;
-    struct thread *t = wp != NULL ? proc_find_thread(wp, w->waiter_tid) : NULL;
+    struct proc *wp = pid != 0 ? proc_get(pid) : NULL;
+    struct thread *t = wp != NULL ? proc_find_thread(wp, tid) : NULL;
     if (t == NULL || t->park_kind != PARK_VFS || t->park_reply == NULL) {
         return;
     }
@@ -403,6 +419,11 @@ static void answer_waiter(const struct vfs_work *w, int64_t val)
     t->park_kind = PARK_NONE;
     uint64_t mr[1] = { (uint64_t)val };
     reply_send(rep, 1, mr);
+}
+
+static void answer_waiter(const struct vfs_work *w, int64_t val)
+{
+    vfslink_reply_waiter(w->waiter_pid, w->waiter_tid, val);
 }
 
 static void start_main(struct proc *p)
@@ -417,8 +438,8 @@ static void complete_install(const struct vfs_work *w, int64_t result, int32_t f
 {
     if (result < 0) {
         for (unsigned i = 0; i < 2; i++) {
-            if (w->obj[i] != 0) {
-                pipe_obj_release(w->obj[i]);
+            if (w->arg[i] != 0) {
+                pipe_obj_release((uint32_t)w->arg[i]);
             }
         }
         answer_waiter(w, result);
@@ -440,6 +461,7 @@ static void complete(struct vfs_work *w, int64_t result, const uint64_t extra[4]
     struct proc *p = (w->kind == FASTIX_VFSW_NEW || w->kind == FASTIX_VFSW_EXEC)
                          ? live_proc(w->pid, w->gen)
                          : NULL;
+    uint32_t wpid = w->waiter_pid, wtid = w->waiter_tid;
     switch (w->kind) {
     case FASTIX_VFSW_NEW:
         if (p != NULL && result < 0) {
@@ -462,14 +484,24 @@ static void complete(struct vfs_work *w, int64_t result, const uint64_t extra[4]
     case FASTIX_VFSW_EXIT:
         client_free(w->slot);
         break;
-    case FASTIX_VFSW_EXEC_LOAD: {
-        uint32_t wpid = w->waiter_pid, wtid = w->waiter_tid;
+    case FASTIX_VFSW_EXEC_LOAD:
         slab_free(&work_cache, w);
         exec_load_complete(wpid, wtid, result, extra[0], (uint32_t)extra[1], (uint32_t)extra[2],
                            (uint32_t)extra[3], vfsd->vs);
         vfslink_exec_release();
         return;
-    }
+    case FASTIX_VFSW_MMAP_OPEN:
+        slab_free(&work_cache, w);
+        fmap_mmap_complete(wpid, wtid, result, extra[0], extra[1]);
+        return;
+    case FASTIX_VFSW_MMAP_FAULT:
+        slab_free(&work_cache, w);
+        fmap_fault_complete(wpid, wtid, result, (uint32_t)extra[0]);
+        return;
+    case FASTIX_VFSW_MSYNC:
+        slab_free(&work_cache, w);
+        fmap_msync_complete(wpid, wtid, result);
+        return;
     default:
         break;
     }
@@ -518,137 +550,17 @@ static void srv_work(unsigned *nret)
     seL4_SetMR(1, w->kind);
     seL4_SetMR(2, w->slot);
     seL4_SetMR(3, w->pid);
-    bool is_new = w->kind == FASTIX_VFSW_NEW;
-    seL4_SetMR(4, is_new ? w->parent_slot : w->obj[0]);
-    seL4_SetMR(5, is_new ? (seL4_Word)w->cloexec : w->obj[1]);
-    seL4_SetMR(6, w->flags[0]);
-    seL4_SetMR(7, w->flags[1]);
+    for (unsigned i = 0; i < 4; i++) {
+        seL4_SetMR((int)(4u + i), w->arg[i]);
+    }
     *nret = 8;
-}
-
-static void srv_proc_next(unsigned *nret)
-{
-    uint32_t after = (uint32_t)seL4_GetMR(0);
-    uint32_t best = 0;
-    for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
-        struct proc *p = proc_table_at(i);
-        if (p != NULL && p->pid > after && (best == 0 || p->pid < best)) {
-            best = p->pid;
-        }
-    }
-    seL4_SetMR(0, 0);
-    seL4_SetMR(1, best);
-    *nret = 2;
-}
-
-static void srv_proc_info(unsigned *nret)
-{
-    struct proc *p = proc_get((uint32_t)seL4_GetMR(0));
-    if (p == NULL) {
-        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
-        *nret = 1;
-        return;
-    }
-    uint8_t state = 'S';
-    if (p->zombie) {
-        state = 'Z';
-    } else if (p->stopped) {
-        state = 'T';
-    } else if (p->main_thread != NULL && p->main_thread->park_kind == PARK_NONE) {
-        state = 'R';
-    }
-    uint64_t vmas = p->vs != NULL ? p->vs->vmas.count : 0;
-    uint64_t pages = p->vs != NULL ? p->vs->pages.count : 0;
-    seL4_SetMR(0, 0);
-    seL4_SetMR(1, (uint64_t)p->ppid | ((uint64_t)p->pgid << 32));
-    seL4_SetMR(2, (uint64_t)p->sid | ((uint64_t)state << 32) | ((uint64_t)p->live_threads << 40));
-    seL4_SetMR(3, (uint64_t)p->uid | ((uint64_t)p->euid << 32));
-    seL4_SetMR(4, (uint64_t)p->gid | ((uint64_t)p->egid << 32));
-    seL4_SetMR(5, (vmas & 0xFFFFFFFFULL) | (pages << 32));
-    *nret = 6;
-}
-
-static void srv_proc_text(unsigned *nret)
-{
-    uint32_t pid = (uint32_t)seL4_GetMR(0);
-    uint32_t kind = (uint32_t)seL4_GetMR(1);
-    uint64_t off = seL4_GetMR(2);
-    struct proc *p = proc_get(pid);
-    if (p == NULL) {
-        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
-        *nret = 1;
-        return;
-    }
-    const char *src = NULL;
-    size_t total = 0;
-    if (kind == FASTIX_PTEXT_COMM) {
-        src = p->comm;
-        while (total < sizeof(p->comm) && src[total] != '\0') {
-            total++;
-        }
-    } else if (kind == FASTIX_PTEXT_EXE) {
-        src = p->exe;
-        while (total < sizeof(p->exe) && src[total] != '\0') {
-            total++;
-        }
-    } else if (kind == FASTIX_PTEXT_CMDLINE) {
-        src = p->cmdline;
-        total = p->cmdline_len;
-    } else {
-        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_EINVAL);
-        *nret = 1;
-        return;
-    }
-    if (off >= total) {
-        seL4_SetMR(0, 0);
-        *nret = 1;
-        return;
-    }
-    size_t n = total - (size_t)off;
-    if (n > FASTIX_IPC_INLINE_DATA_MAX) {
-        n = FASTIX_IPC_INLINE_DATA_MAX;
-    }
-    uint64_t words[6] = { 0 };
-    memcpy(words, src + off, n);
-    size_t nw = (n + 7u) / 8u;
-    seL4_SetMR(0, n);
-    for (size_t i = 0; i < nw; i++) {
-        seL4_SetMR((int)(1u + i), words[i]);
-    }
-    *nret = (unsigned)(1u + nw);
-}
-
-static void srv_proc_map(unsigned *nret)
-{
-    uint32_t pid = (uint32_t)seL4_GetMR(0);
-    uint64_t cursor = seL4_GetMR(1);
-    struct proc *p = proc_get(pid);
-    if (p == NULL) {
-        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
-        *nret = 1;
-        return;
-    }
-    if (p->vs == NULL) {
-        seL4_SetMR(0, 0);
-        *nret = 1;
-        return;
-    }
-    struct rnode *rn = rtree_next(&p->vs->vmas, cursor);
-    if (rn == NULL) {
-        seL4_SetMR(0, 0);
-        *nret = 1;
-        return;
-    }
-    const struct vma *v = LIST_ENTRY(rn, struct vma, node);
-    seL4_SetMR(0, 1);
-    seL4_SetMR(1, v->node.start);
-    seL4_SetMR(2, v->node.end);
-    seL4_SetMR(3, (uint64_t)v->prot | ((uint64_t)v->flags << 32));
-    *nret = 4;
 }
 
 void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
 {
+    if (fmap_handle_server_msg(vfsd, info, nret) || proc_handle_vfs_query(info, nret)) {
+        return;
+    }
     int64_t rc = 0;
     switch (seL4_MessageInfo_get_label(info)) {
     case FASTIX_SRV_VFS_WORK:
@@ -679,18 +591,6 @@ void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
         *nret = 5;
         return;
     }
-    case FASTIX_SRV_PROC_NEXT:
-        srv_proc_next(nret);
-        return;
-    case FASTIX_SRV_PROC_INFO:
-        srv_proc_info(nret);
-        return;
-    case FASTIX_SRV_PROC_TEXT:
-        srv_proc_text(nret);
-        return;
-    case FASTIX_SRV_PROC_MAP:
-        srv_proc_map(nret);
-        return;
     default:
         rc = -FASTIX_ENOSYS;
         break;
@@ -766,6 +666,10 @@ int vfslink_start(void)
     for (size_t i = 0; err == 0 && i < ir_pages; i++) {
         err = vms_add_special(p->vs, FASTIX_VFSD_INITRAMFS_BASE + (uint64_t)i * FASTIX_PAGE_SIZE,
                               images_initramfs_frame(i), FASTIX_PROT_READ);
+    }
+    if (err == 0) {
+        err = vms_reserve_special(p->vs, FASTIX_VFSD_PCACHE_BASE, FASTIX_VFSD_PCACHE_SIZE,
+                                  FASTIX_PROT_READ | FASTIX_PROT_WRITE);
     }
     if (err == 0) {
         vfsd = p;

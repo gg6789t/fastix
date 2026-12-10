@@ -55,6 +55,34 @@ static void fill_simple_spec(struct drv_spec *sp, const struct dtb_view *v, cons
     }
 }
 
+static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uint32_t size,
+                               struct dtb_irq irq)
+{
+    uint32_t kind = FASTIX_DRV_COUNT, dma_cnt = 0;
+    if (dev_id == VIRTIO_DEV_RNG && !drivers[FASTIX_DRV_RNG].spec.present) {
+        kind = FASTIX_DRV_RNG;
+        dma_cnt = 1;
+    } else if (dev_id == VIRTIO_DEV_BLK && !drivers[FASTIX_DRV_BLK].spec.present) {
+        kind = FASTIX_DRV_BLK;
+        dma_cnt = 2;
+    }
+    if (kind < FASTIX_DRV_COUNT) {
+        drivers[kind].spec = (struct drv_spec){
+            .kind = kind,
+            .present = true,
+            .has_mmio = true,
+            .has_irq = true,
+            .irq_edge = irq.edge,
+            .allow_cap_xfer = (kind == FASTIX_DRV_BLK),
+            .mmio_paddr = base,
+            .mmio_offset = off,
+            .mmio_size = size,
+            .irq_num = irq.irq,
+            .dma_count = dma_cnt,
+        };
+    }
+}
+
 /* Walks all virtio,mmio DTB nodes, probes Magic/Version/DeviceID, and records
  * the first VirtIO-RNG (id 4) and VirtIO-BLK (id 2) devices found. */
 static void probe_virtio(const struct dtb_view *v)
@@ -81,32 +109,9 @@ static void probe_virtio(const struct dtb_view *v)
         uint32_t dev_id = mmio_read32(va + VIRTIO_MMIO_DEVICE_ID);
         devd_unmap_scratch(frame);
 
-        if (magic != VIRTIO_MAGIC_VALUE ||
-            (ver != VIRTIO_VERSION_LEGACY && ver != VIRTIO_VERSION_MODERN)) {
-            continue;
-        }
-        uint32_t kind = FASTIX_DRV_COUNT;
-        uint32_t dma_cnt = 0;
-        if (dev_id == VIRTIO_DEV_RNG && !drivers[FASTIX_DRV_RNG].spec.present) {
-            kind = FASTIX_DRV_RNG;
-            dma_cnt = 1;
-        } else if (dev_id == VIRTIO_DEV_BLK && !drivers[FASTIX_DRV_BLK].spec.present) {
-            kind = FASTIX_DRV_BLK;
-            dma_cnt = 2;
-        }
-        if (kind < FASTIX_DRV_COUNT) {
-            drivers[kind].spec = (struct drv_spec){
-                .kind = kind,
-                .present = true,
-                .has_mmio = true,
-                .has_irq = true,
-                .irq_edge = irq.edge,
-                .mmio_paddr = base,
-                .mmio_offset = off,
-                .mmio_size = (uint32_t)size,
-                .irq_num = irq.irq,
-                .dma_count = dma_cnt,
-            };
+        if (magic == VIRTIO_MAGIC_VALUE &&
+            (ver == VIRTIO_VERSION_LEGACY || ver == VIRTIO_VERSION_MODERN)) {
+            record_virtio_spec(dev_id, base, off, (uint32_t)size, irq);
         }
     }
 }

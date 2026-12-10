@@ -62,7 +62,9 @@
 #define DRV_CAP_MMIO_FRAME  5
 #define DRV_CAP_DMA_FRAME_0 6
 #define DRV_CAP_DMA_FRAME_1 7
-#define DRV_CAP_PROCD_EP    8 /* populated ONLY for rtc_pl031 */
+#define DRV_CAP_PROCD_EP    8  /* populated ONLY for rtc_pl031 */
+#define DRV_CAP_SELF_CNODE  9  /* populated ONLY for drivers that receive cap transfers */
+#define DRV_CAP_XFER_FRAME  10 /* receive slot for per-IO direct DMA frame cap */
 
 /* Isolated driver virtual address layout (plain integer defines for start.S too). */
 #define DRV_VADDR_IPCBUF    0x0000000000800000
@@ -99,10 +101,14 @@
 /* virtio_rng driver IPC labels. */
 #define RNG_OP_READ 0x220 /* MR0=len(1..48) -> MR0=nread, MR1..MR6=random bytes */
 
-/* virtio_blk driver IPC labels. */
-#define BLK_OP_INFO  0x230 /* -> MR0=0, MR1=capacity_sectors, MR2=sector_size */
-#define BLK_OP_READ  0x231 /* MR0=sector -> MR0=0, MR1..MR64=512 bytes */
-#define BLK_OP_WRITE 0x232 /* MR0=sector, MR1..MR64=512 bytes -> MR0=0 */
+/* virtio_blk driver IPC labels and unforgeable DMA-authority badge (minted for vfsd only). */
+#define BLK_BADGE_DMA    1ULL
+#define BLK_OP_INFO      0x230 /* -> MR0=0, MR1=capacity_sectors, MR2=sector_size */
+#define BLK_OP_READ      0x231 /* MR0=sector -> MR0=0, MR1..MR64=512 bytes */
+#define BLK_OP_WRITE     0x232 /* MR0=sector, MR1..MR64=512 bytes -> MR0=0 */
+#define BLK_OP_DMA_READ  0x233 /* MR0=sector, MR1=count(1..8), MR2=frame_off, cap0=frame -> 0 */
+#define BLK_OP_DMA_WRITE 0x234 /* MR0=sector, MR1=count(1..8), MR2=frame_off, cap0=frame -> 0 */
+#define BLK_OP_FLUSH     0x235 /* -> MR0=0 (flushes device write cache if supported) */
 
 /* fault_test driver IPC labels (proves devd fault isolation & restart). */
 #define FAULT_OP_PING  0x240 /* MR0=val -> MR0=0, MR1=val+1, MR2=restart_gen */

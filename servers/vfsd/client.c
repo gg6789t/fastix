@@ -348,6 +348,16 @@ static int64_t install(struct client *c, const uint64_t a[4], int32_t *fd0, int3
 int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a[4],
                     uint64_t out_extra[4])
 {
+    /* vnode-keyed mmap/msync items do not require an active client slot. */
+    if (kind == FASTIX_VFSW_MMAP_CLOSE) {
+        return fs_mmap_close(a[0], a[1]);
+    }
+    if (kind == FASTIX_VFSW_MMAP_FAULT) {
+        return fs_mmap_fault(a[0], a[1], a[2], out_extra);
+    }
+    if (kind == FASTIX_VFSW_MSYNC) {
+        return fs_msync(a[0], a[1], a[2]);
+    }
     if (slot >= FASTIX_VFS_MAX_CLIENTS) {
         return -FASTIX_EINVAL;
     }
@@ -381,6 +391,8 @@ int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a
         vfs_set_caller_pid(0);
         return r;
     }
+    case FASTIX_VFSW_MMAP_OPEN:
+        return fs_mmap_open(c, a, out_extra);
     default:
         return -FASTIX_EINVAL;
     }

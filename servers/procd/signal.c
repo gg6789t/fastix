@@ -529,7 +529,7 @@ static void kick_thread(struct thread *t)
     if (t == active_caller) {
         return; /* sig_check_on_return() will deliver before replying */
     }
-    if (t->park_kind == PARK_VFORK || t->park_kind == PARK_VFS) {
+    if (t->park_kind == PARK_VFORK || t->park_kind == PARK_VFS || t->park_kind == PARK_VFS_FAULT) {
         return; /* stays blocked until the vfork child execs/exits, or vfsd answers */
     }
     if (t->park_kind != PARK_NONE) {

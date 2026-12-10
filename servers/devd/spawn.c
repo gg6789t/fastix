@@ -312,6 +312,13 @@ static int drv_build_and_run(struct drv_inst *d)
             goto fail;
         }
     }
+    seL4_Word guard = seL4_CNode_CapData_new(0, seL4_WordBits - FASTIX_DRV_CNODE_BITS).words[0];
+    if (d->spec.allow_cap_xfer) {
+        if ((err = mint_cap_to_drv(d, DRV_CAP_SELF_CNODE, d->cnode.cap, seL4_AllRights, guard)) !=
+            0) {
+            goto fail;
+        }
+    }
 
     /* Mint badged fault endpoint so seL4 reports faults for this driver to devd. */
     if ((err = dslot_get(&d->fault_ep_badged)) != 0) {
@@ -328,7 +335,6 @@ static int drv_build_and_run(struct drv_inst *d)
     }
 
     /* Configure TCB, SchedContext, optional bound IRQ notification, and registers. */
-    seL4_Word guard = seL4_CNode_CapData_new(0, seL4_WordBits - FASTIX_DRV_CNODE_BITS).words[0];
     if (seL4_TCB_Configure(d->tcb.cap, d->cnode.cap, guard, d->vspace.cap, 0, DRV_VADDR_IPCBUF,
                            d->ipcbuf.cap) != seL4_NoError ||
         seL4_SchedControl_ConfigureFlags(DEVD_CAP_SCHED_CONTROL, d->sc.cap,

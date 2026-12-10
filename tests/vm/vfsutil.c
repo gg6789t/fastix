@@ -213,6 +213,26 @@ int64_t v_dup3(int64_t fd, int64_t newfd, uint64_t flags)
     return fastix_vfs3(FASTIX_SYS_dup3, (uint64_t)fd, (uint64_t)newfd, flags);
 }
 
+int64_t v_fsync(int64_t fd)
+{
+    return fastix_vfs1(FASTIX_SYS_fsync, (uint64_t)fd);
+}
+
+int64_t v_fdatasync(int64_t fd)
+{
+    return fastix_vfs1(FASTIX_SYS_fdatasync, (uint64_t)fd);
+}
+
+int64_t v_sync(void)
+{
+    return fastix_vfs(FASTIX_SYS_sync, 0, NULL, NULL);
+}
+
+int64_t v_syncfs(int64_t fd)
+{
+    return fastix_vfs1(FASTIX_SYS_syncfs, (uint64_t)fd);
+}
+
 int64_t v_put_file(const char *path, const char *s, uint64_t mode)
 {
     int64_t fd = v_open(path, FASTIX_O_CREAT | FASTIX_O_WRONLY | FASTIX_O_TRUNC, mode);

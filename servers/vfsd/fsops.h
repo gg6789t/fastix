@@ -40,6 +40,17 @@ int64_t fs_fstat(struct client *c, const uint64_t a[6]);
 int64_t fs_getdents64(struct client *c, const uint64_t a[6]);
 int64_t fs_ftruncate(struct client *c, const uint64_t a[6]);
 int64_t fs_fchmod(struct client *c, const uint64_t a[6]);
+int64_t fs_fsync(struct client *c, const uint64_t a[6]);
+int64_t fs_sync(void);
+int64_t fs_syncfs(struct client *c, const uint64_t a[6]);
+
+/* File-backed mmap / msync work handlers called from client_work (fs_file.c). */
+void fs_mmap_init(void);
+int64_t fs_mmap_open(struct client *c, const uint64_t a[4], uint64_t out_extra[4]);
+int64_t fs_mmap_close(uint64_t vnode_id, uint64_t open_count);
+int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags,
+                      uint64_t out_extra[4]);
+int64_t fs_msync(uint64_t vnode_id, uint64_t start_page, uint64_t end_page);
 
 /* Shared by both files: stat of an open file, chmod of a vnode. */
 void fs_stat_ofd(const struct ofd *o, struct fastix_stat *st);

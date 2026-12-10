@@ -5,6 +5,7 @@
 #include <fastix/errno.h>
 
 #include "exec.h"
+#include "fmap.h"
 #include "pipe.h"
 #include "proc.h"
 #include "server_internal.h"
@@ -54,6 +55,33 @@ int start_pipe2(struct call *c)
 int start_eventfd2(struct call *c)
 {
     return pipe_sys_eventfd2(c->t, (uint32_t)c->arg[0], (uint32_t)c->arg[1]);
+}
+
+int start_mmap_file(struct call *c)
+{
+    return fmap_mmap_start(c->t, c->arg);
+}
+
+enum outcome sys_msync(struct call *c)
+{
+    struct reply_obj *rep;
+    int err = take_reply(&rep);
+    if (err != 0) {
+        c->ret[0] = (uint64_t)(int64_t)err;
+        return OUT_REPLY;
+    }
+    bool parked = false;
+    c->t->park_reply = rep;
+    c->t->park_kind = PARK_VFS;
+    err = fmap_msync_start(c->t, c->arg[0], c->arg[1], (uint32_t)c->arg[2], &parked);
+    if (err == 0 && parked) {
+        return OUT_PARKED;
+    }
+    c->t->park_reply = NULL;
+    c->t->park_kind = PARK_NONE;
+    untake_reply(rep);
+    c->ret[0] = (uint64_t)(int64_t)err;
+    return OUT_REPLY;
 }
 
 /* read/write on pipe and eventfd FDs; other FDs answer -ESTALEFD with MR1 = their owner. */

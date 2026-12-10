@@ -37,9 +37,10 @@ enum park_kind {
     PARK_PIPE_WRITE,
     PARK_EFD_READ,
     PARK_EFD_WRITE,
-    PARK_WAITID,    /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
-    PARK_SIGWAIT,   /* rt_sigtimedwait */
-    PARK_VFS,       /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load) */
+    PARK_WAITID,  /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
+    PARK_SIGWAIT, /* rt_sigtimedwait */
+    PARK_VFS, /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load, mmap, msync) */
+    PARK_VFS_FAULT, /* waits for vfsd to supply a file-backed page-cache frame for a VM fault */
     PARK_EXEC_WAIT, /* waits for the active vfsd exec_load slot to become free */
 };
 
@@ -97,6 +98,9 @@ struct thread {
 
     /* Parked pipe2 waiting for vfsd to install its FDs: where to store them. */
     uint64_t vfs_fds_u;
+
+    /* Parked file-backed mmap / page fault / msync arguments (fmap.c). */
+    uint64_t vfs_req_a[5];
 
     /* Parked execve / posix_spawn waiting for the active exec_load slot. */
     struct list_node exec_link;
@@ -279,5 +283,8 @@ struct thread *proc_find_thread(struct proc *p, uint32_t tid);
 
 /* Finds a live thread with `tid` across all processes, or NULL. */
 struct thread *proc_find_thread_global(uint32_t tid);
+
+/* Handles vfsd procfs queries (FASTIX_SRV_PROC_*). Returns 1 if handled, 0 otherwise. */
+int proc_handle_vfs_query(seL4_MessageInfo_t info, unsigned *nret);
 
 #endif /* PROCD_PROC_H */

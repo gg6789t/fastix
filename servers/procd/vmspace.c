@@ -10,6 +10,7 @@
 #include <libos/slab.h>
 
 #include "cspace.h"
+#include "fmap.h"
 #include "heap.h"
 #include "vm_internal.h"
 #include "vmspace.h"
@@ -119,19 +120,19 @@ struct page *vm_page_at(const struct vmspace *vs, uint64_t addr)
 }
 
 /* Rounds len up to whole pages; 0 on overflow. */
-static uint64_t page_round(uint64_t len)
+uint64_t vm_page_round(uint64_t len)
 {
     return len > UINT64_MAX - PAGE_MASK ? 0 : (len + PAGE_MASK) & ~PAGE_MASK;
 }
 
 /* Checks a page-aligned range lies inside the user address space. */
-static bool user_range_ok(uint64_t addr, uint64_t size)
+bool vm_user_range_ok(uint64_t addr, uint64_t size)
 {
     return (addr & PAGE_MASK) == 0 && size != 0 && addr >= FASTIX_NULL_GUARD_END &&
            size <= FASTIX_VSPACE_USER_END - addr && addr < FASTIX_VSPACE_USER_END;
 }
 
-static bool overlaps_special(const struct vmspace *vs, uint64_t start, uint64_t end)
+bool vm_overlaps_special(const struct vmspace *vs, uint64_t start, uint64_t end)
 {
     for (struct rnode *n = rtree_next(&vs->vmas, start); n != NULL && n->start < end;
          n = rtree_next(&vs->vmas, n->end)) {
@@ -157,11 +158,12 @@ static int keep_pt(void *ctx, const struct kobj *pt)
 
 /* ---- pages ---- */
 
-/* Makes the hardware mapping of `pg` match `prot` and sharing state. */
-static int page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool shared,
-                      bool *changed)
+/* Makes the hardware mapping of `pg` match `prot`, sharing, and file-dirty state. */
+int vm_page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool shared, bool is_file,
+                  bool *changed)
 {
-    bool writable = (prot & FASTIX_PROT_WRITE) && (shared || pg->frame->refs == 1);
+    bool writable = (prot & FASTIX_PROT_WRITE) != 0 &&
+                    (is_file && shared ? pg->file_dirty : (shared || pg->frame->refs == 1));
     bool exec = (prot & FASTIX_PROT_EXEC) != 0;
 
     *changed = false;
@@ -178,9 +180,13 @@ static int page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool s
     if (pg->mapped && pg->writable == writable && pg->exec == exec) {
         return 0;
     }
+    bool need_icache = is_file && exec && (!pg->mapped || !pg->exec);
     int err = vm_map_cap(vs->root.cap, pg->cap, pg->node.start, writable, exec, keep_pt, vs);
     if (err != 0) {
         return err;
+    }
+    if (need_icache) {
+        (void)arch_sync_icache(pg->cap, 0, FASTIX_PAGE_SIZE);
     }
     pg->mapped = true;
     pg->writable = writable;
@@ -189,7 +195,7 @@ static int page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool s
     return 0;
 }
 
-static void page_remove(struct vmspace *vs, struct page *pg)
+void vm_page_remove(struct vmspace *vs, struct page *pg)
 {
     rtree_remove(&vs->pages, &pg->node);
     /* Deleting our cap copy also removes the mapping. */
@@ -202,7 +208,8 @@ static void page_remove(struct vmspace *vs, struct page *pg)
 }
 
 /* Adds a page record for frame `f` at `addr` (taking a reference) and maps it. */
-static int page_add(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t prot, bool shared)
+int vm_page_add_ex(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t prot, bool shared,
+                   bool is_file, bool file_dirty)
 {
     struct page *pg = slab_alloc(&page_cache);
     bool changed;
@@ -224,16 +231,22 @@ static int page_add(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t
     }
     frame_get(f);
     pg->frame = f;
+    pg->file_dirty = file_dirty;
     pg->node.start = addr;
     pg->node.end = addr + FASTIX_PAGE_SIZE;
     if (rtree_insert(&vs->pages, &pg->node) != 0) {
         libos_assert(0 && "page already present");
     }
-    err = page_apply(vs, pg, prot, shared, &changed);
+    err = vm_page_apply(vs, pg, prot, shared, is_file, &changed);
     if (err != 0) {
-        page_remove(vs, pg);
+        vm_page_remove(vs, pg);
     }
     return err;
+}
+
+static int page_add(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t prot, bool shared)
+{
+    return vm_page_add_ex(vs, addr, f, prot, shared, false, false);
 }
 
 /* Demand-allocates a page at `page_addr` inside VMA `v`. */
@@ -271,7 +284,7 @@ int vm_cow_copy(struct vmspace *vs, struct page *pg, uint32_t prot)
     }
     err = frame_copy(f, pg->frame);
     if (err == 0) {
-        page_remove(vs, pg);
+        vm_page_remove(vs, pg);
         err = page_add(vs, addr, f, prot, false);
     }
     frame_put(f);
@@ -284,7 +297,7 @@ static void pages_remove_range(struct vmspace *vs, uint64_t start, uint64_t end)
 
     while (n != NULL && n->start < end) {
         struct rnode *next = rtree_next(&vs->pages, n->end);
-        page_remove(vs, LIST_ENTRY(n, struct page, node));
+        vm_page_remove(vs, LIST_ENTRY(n, struct page, node));
         n = next;
     }
 }
@@ -301,6 +314,7 @@ static int vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t pr
     }
     v->node.start = start;
     v->node.end = end;
+    v->vs = vs;
     v->prot = prot;
     v->flags = flags;
     v->shm = shm;
@@ -312,6 +326,28 @@ static int vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t pr
         slab_free(&vma_cache, v);
     }
     return err;
+}
+
+int vm_vma_new_file(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot, uint32_t flags,
+                    struct file_map *fmap, uint64_t file_off)
+{
+    struct vma *v = slab_alloc(&vma_cache);
+    if (v == NULL) {
+        return -FASTIX_ENOMEM;
+    }
+    v->node.start = start;
+    v->node.end = end;
+    v->vs = vs;
+    v->prot = prot;
+    v->flags = flags;
+    v->file_off = file_off;
+    int err = rtree_insert(&vs->vmas, &v->node);
+    if (err != 0) {
+        slab_free(&vma_cache, v);
+        return err;
+    }
+    fmap_vma_attach(v, fmap);
+    return 0;
 }
 
 /* Makes `at` a VMA boundary by splitting the VMA that straddles it. */
@@ -328,15 +364,20 @@ static int split_at(struct vmspace *vs, uint64_t at)
     }
     *upper = (struct vma){
         .node = { .start = at, .end = v->node.end },
+        .vs = vs,
         .prot = v->prot,
         .flags = v->flags,
         .shm = v->shm,
         .shm_off = v->shm != NULL ? v->shm_off + (at - v->node.start) : 0,
+        .file_off = v->fmap != NULL ? v->file_off + (at - v->node.start) : 0,
     };
     vms_shm_get(upper->shm);
     v->node.end = at; /* shrinking in place keeps the tree ordered */
     if (rtree_insert(&vs->vmas, &upper->node) != 0) {
         libos_assert(0 && "split produced an overlap");
+    }
+    if (v->fmap != NULL) {
+        fmap_vma_attach(upper, v->fmap);
     }
     return 0;
 }
@@ -349,6 +390,9 @@ static void vmas_remove_range(struct vmspace *vs, uint64_t start, uint64_t end)
         struct rnode *next = rtree_next(&vs->vmas, n->end);
         struct vma *v = LIST_ENTRY(n, struct vma, node);
         rtree_remove(&vs->vmas, n);
+        if (v->fmap != NULL) {
+            fmap_vma_detach(v);
+        }
         vms_shm_put(v->shm);
         slab_free(&vma_cache, v);
         n = next;
@@ -356,7 +400,7 @@ static void vmas_remove_range(struct vmspace *vs, uint64_t start, uint64_t end)
 }
 
 /* Lowest free gap of `size` bytes in the mmap region, or 0 if none. */
-static uint64_t find_free(const struct vmspace *vs, uint64_t size)
+uint64_t vm_find_free(const struct vmspace *vs, uint64_t size)
 {
     uint64_t candidate = FASTIX_MMAP_BASE;
 
@@ -370,7 +414,7 @@ static uint64_t find_free(const struct vmspace *vs, uint64_t size)
     return 0;
 }
 
-static bool range_is_free(const struct vmspace *vs, uint64_t start, uint64_t end)
+bool vm_range_is_free(const struct vmspace *vs, uint64_t start, uint64_t end)
 {
     const struct rnode *n = rtree_next(&vs->vmas, start);
     return n == NULL || n->start >= end;
@@ -435,7 +479,7 @@ void vms_put(struct vmspace *vs)
 int vms_mmap(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot, uint32_t flags,
              uint64_t *out)
 {
-    uint64_t size = page_round(len);
+    uint64_t size = vm_page_round(len);
     uint32_t map_type = flags & FASTIX_MAP_TYPE;
 
     if (size == 0 || (prot & ~(uint32_t)FASTIX_PROT_MASK) != 0) {
@@ -448,19 +492,19 @@ int vms_mmap(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot, uin
         return -FASTIX_EINVAL;
     }
     if (!(flags & FASTIX_MAP_ANONYMOUS)) {
-        return -FASTIX_EBADF; /* file mappings arrive with vfsd */
+        return -FASTIX_EBADF; /* file mappings go through fmap_mmap_start */
     }
     if (flags & (FASTIX_MAP_FIXED | FASTIX_MAP_FIXED_NOREPLACE)) {
         if ((addr & PAGE_MASK) != 0) {
             return -FASTIX_EINVAL;
         }
-        if (!user_range_ok(addr, size)) {
+        if (!vm_user_range_ok(addr, size)) {
             return -FASTIX_ENOMEM;
         }
-        if (overlaps_special(vs, addr, addr + size)) {
+        if (vm_overlaps_special(vs, addr, addr + size)) {
             return -FASTIX_EINVAL;
         }
-        if (!range_is_free(vs, addr, addr + size)) {
+        if (!vm_range_is_free(vs, addr, addr + size)) {
             if (flags & FASTIX_MAP_FIXED_NOREPLACE) {
                 return -FASTIX_EEXIST;
             }
@@ -472,8 +516,8 @@ int vms_mmap(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot, uin
     } else {
         bool hint_ok = addr >= FASTIX_MMAP_BASE && (addr & PAGE_MASK) == 0 &&
                        size <= FASTIX_MMAP_END - addr && addr < FASTIX_MMAP_END &&
-                       range_is_free(vs, addr, addr + size);
-        addr = hint_ok ? addr : find_free(vs, size);
+                       vm_range_is_free(vs, addr, addr + size);
+        addr = hint_ok ? addr : vm_find_free(vs, size);
         if (addr == 0) {
             return -FASTIX_ENOMEM;
         }
@@ -498,13 +542,13 @@ int vms_mmap(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot, uin
 
 int vms_munmap(struct vmspace *vs, uint64_t addr, uint64_t len)
 {
-    uint64_t size = page_round(len);
+    uint64_t size = vm_page_round(len);
 
     if ((addr & PAGE_MASK) != 0 || size == 0 || size > UINT64_MAX - addr) {
         return -FASTIX_EINVAL;
     }
     uint64_t end = addr + size;
-    if (overlaps_special(vs, addr, end)) {
+    if (vm_overlaps_special(vs, addr, end)) {
         return -FASTIX_EINVAL;
     }
     int err = split_at(vs, addr);
@@ -519,9 +563,28 @@ int vms_munmap(struct vmspace *vs, uint64_t addr, uint64_t len)
     return 0;
 }
 
+/* POSIX: the whole range must be mapped, and MAP_SHARED on O_RDONLY rejects PROT_WRITE. */
+static int mprotect_check_range(const struct vmspace *vs, uint64_t addr, uint64_t end,
+                                uint32_t prot)
+{
+    for (uint64_t at = addr; at < end;) {
+        struct rnode *n = rtree_find(&vs->vmas, at);
+        if (n == NULL) {
+            return -FASTIX_ENOMEM;
+        }
+        const struct vma *v = LIST_ENTRY(n, struct vma, node);
+        if ((v->flags & VMA_FILE) && (v->flags & VMA_SHARED) && (prot & FASTIX_PROT_WRITE) &&
+            !(v->flags & VMA_MAYWRITE)) {
+            return -FASTIX_EACCES;
+        }
+        at = n->end;
+    }
+    return 0;
+}
+
 int vms_mprotect(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot)
 {
-    uint64_t size = page_round(len);
+    uint64_t size = vm_page_round(len);
 
     if ((addr & PAGE_MASK) != 0 || size == 0 || size > UINT64_MAX - addr ||
         (prot & ~(uint32_t)FASTIX_PROT_MASK) != 0) {
@@ -531,18 +594,13 @@ int vms_mprotect(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot)
         return -FASTIX_EACCES; /* W^X */
     }
     uint64_t end = addr + size;
-    if (overlaps_special(vs, addr, end)) {
+    if (vm_overlaps_special(vs, addr, end)) {
         return -FASTIX_EINVAL;
     }
-    /* POSIX: the whole range must be mapped. */
-    for (uint64_t at = addr; at < end;) {
-        const struct rnode *n = rtree_find(&vs->vmas, at);
-        if (n == NULL) {
-            return -FASTIX_ENOMEM;
-        }
-        at = n->end;
+    int err = mprotect_check_range(vs, addr, end, prot);
+    if (err == 0) {
+        err = split_at(vs, addr);
     }
-    int err = split_at(vs, addr);
     if (err == 0) {
         err = split_at(vs, end);
     }
@@ -554,10 +612,12 @@ int vms_mprotect(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot)
         struct vma *v = LIST_ENTRY(n, struct vma, node);
         v->prot = prot;
         bool shared = (v->flags & VMA_SHARED) != 0;
+        bool is_file = (v->flags & VMA_FILE) != 0;
         for (struct rnode *p = rtree_next(&vs->pages, n->start); p != NULL && p->start < n->end;
              p = rtree_next(&vs->pages, p->end)) {
             bool changed;
-            err = page_apply(vs, LIST_ENTRY(p, struct page, node), prot, shared, &changed);
+            err = vm_page_apply(vs, LIST_ENTRY(p, struct page, node), prot, shared, is_file,
+                                &changed);
             if (err != 0) {
                 return err;
             }
@@ -572,9 +632,9 @@ void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t *out)
     if (addr < vs->brk_start || addr > FASTIX_MMAP_BASE) {
         return; /* includes brk(0), the "what is the break" query */
     }
-    uint64_t old_top = page_round(vs->brk_end), new_top = page_round(addr);
+    uint64_t old_top = vm_page_round(vs->brk_end), new_top = vm_page_round(addr);
     if (new_top > old_top) {
-        if (!range_is_free(vs, old_top, new_top) ||
+        if (!vm_range_is_free(vs, old_top, new_top) ||
             vma_new(vs, old_top, new_top, FASTIX_PROT_READ | FASTIX_PROT_WRITE, VMA_HEAP, NULL,
                     0) != 0) {
             return;
@@ -586,7 +646,7 @@ void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t *out)
     *out = addr;
 }
 
-static bool access_allowed(uint32_t prot, enum vm_access access)
+bool vm_access_allowed(uint32_t prot, enum vm_access access)
 {
     switch (access) {
     case VM_WRITE:
@@ -605,14 +665,18 @@ int vms_fault(struct vmspace *vs, uint64_t addr, enum vm_access access, int *sig
     *sig = FASTIX_SIGSEGV;
     *code = FASTIX_SEGV_MAPERR;
     if (v == NULL) {
-        return 1;
+        return VM_FAULT_SIGNAL;
     }
     *code = FASTIX_SEGV_ACCERR;
-    if (!access_allowed(v->prot, access)) {
-        return 1;
+    if (!vm_access_allowed(v->prot, access)) {
+        return VM_FAULT_SIGNAL;
     }
     bool shared = (v->flags & VMA_SHARED) != 0;
+    bool is_file = (v->flags & VMA_FILE) != 0;
     struct page *pg = vm_page_at(vs, addr & ~PAGE_MASK);
+    if (is_file && (pg == NULL || (access == VM_WRITE && shared && !pg->file_dirty))) {
+        return VM_FAULT_NEED_FILE;
+    }
     bool changed = true;
     int err;
     if (pg == NULL) {
@@ -620,14 +684,14 @@ int vms_fault(struct vmspace *vs, uint64_t addr, enum vm_access access, int *sig
     } else if (access == VM_WRITE && !shared && pg->frame->refs > 1) {
         err = vm_cow_copy(vs, pg, v->prot);
     } else {
-        err = page_apply(vs, pg, v->prot, shared, &changed);
+        err = vm_page_apply(vs, pg, v->prot, shared, is_file, &changed);
     }
     if (err != 0) {
         *sig = FASTIX_SIGBUS;
         *code = FASTIX_BUS_ADRERR;
-        return 1;
+        return VM_FAULT_SIGNAL;
     }
-    return changed ? 0 : 1; /* nothing to fix means the access really is not allowed */
+    return changed ? VM_FAULT_OK : VM_FAULT_SIGNAL;
 }
 
 int vms_clone(struct vmspace *dst, struct vmspace *src)
@@ -639,7 +703,10 @@ int vms_clone(struct vmspace *dst, struct vmspace *src)
             continue;
         }
         bool shared = (v->flags & VMA_SHARED) != 0;
-        int err = vma_new(dst, n->start, n->end, v->prot, v->flags, v->shm, v->shm_off);
+        bool is_file = (v->flags & VMA_FILE) != 0;
+        int err = is_file ? vm_vma_new_file(dst, n->start, n->end, v->prot, v->flags, v->fmap,
+                                            v->file_off)
+                          : vma_new(dst, n->start, n->end, v->prot, v->flags, v->shm, v->shm_off);
         if (err != 0) {
             return err;
         }
@@ -647,10 +714,10 @@ int vms_clone(struct vmspace *dst, struct vmspace *src)
              p = rtree_next(&src->pages, p->end)) {
             struct page *pg = LIST_ENTRY(p, struct page, node);
             bool changed;
-            err = page_add(dst, p->start, pg->frame, v->prot, shared);
+            err = vm_page_add_ex(dst, p->start, pg->frame, v->prot, shared, is_file,
+                                 shared && pg->file_dirty);
             if (err == 0 && !shared) {
-                err =
-                    page_apply(src, pg, v->prot, false, &changed); /* COW: parent goes read-only */
+                err = vm_page_apply(src, pg, v->prot, false, is_file, &changed);
             }
             if (err != 0) {
                 return err;
@@ -660,6 +727,11 @@ int vms_clone(struct vmspace *dst, struct vmspace *src)
     dst->brk_start = src->brk_start;
     dst->brk_end = src->brk_end;
     return 0;
+}
+
+int vms_reserve_special(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot)
+{
+    return vma_new(vs, addr, addr + len, prot, VMA_SPECIAL, NULL, 0);
 }
 
 int vms_add_special(struct vmspace *vs, uint64_t addr, struct frame *f, uint32_t prot)

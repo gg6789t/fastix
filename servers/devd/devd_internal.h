@@ -32,6 +32,7 @@ struct drv_spec {
     bool irq_edge;
     bool bind_irq_ntfn;
     bool grant_rtc_procd;
+    bool allow_cap_xfer;
     uint64_t mmio_paddr;
     uint32_t mmio_offset;
     uint32_t mmio_size;

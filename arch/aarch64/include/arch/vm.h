@@ -6,6 +6,7 @@
 #define ARCH_VM_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <sel4/sel4.h>
 
@@ -51,6 +52,37 @@ static inline seL4_Error arch_assign_asid(seL4_CPtr vspace)
 static inline seL4_Error arch_sync_icache(seL4_CPtr mapped_frame, seL4_Word start, seL4_Word end)
 {
     return seL4_ARM_Page_Unify_Instruction(mapped_frame, start, end);
+}
+
+/* Flush CPU data cache lines for [start, end) of a mapped frame to RAM before DMA read. */
+static inline seL4_Error arch_page_clean_data(seL4_CPtr mapped_frame, seL4_Word start,
+                                              seL4_Word end)
+{
+    return seL4_ARM_Page_Clean_Data(mapped_frame, start, end);
+}
+
+/* Invalidate CPU data cache lines for [start, end) of a mapped frame after DMA write. */
+static inline seL4_Error arch_page_invalidate_data(seL4_CPtr mapped_frame, seL4_Word start,
+                                                   seL4_Word end)
+{
+    return seL4_ARM_Page_Invalidate_Data(mapped_frame, start, end);
+}
+
+/* Clean and invalidate CPU data cache lines for [start, end) before DMA into a frame. */
+static inline seL4_Error arch_page_clean_invalidate_data(seL4_CPtr mapped_frame, seL4_Word start,
+                                                         seL4_Word end)
+{
+    return seL4_ARM_Page_CleanInvalidate_Data(mapped_frame, start, end);
+}
+
+/* Returns the physical address of any frame cap (mapped or unmapped). */
+static inline seL4_Error arch_page_get_paddr(seL4_CPtr frame, uint64_t *paddr_out)
+{
+    seL4_ARM_Page_GetAddress_t res = seL4_ARM_Page_GetAddress(frame);
+    if (res.error == seL4_NoError) {
+        *paddr_out = res.paddr;
+    }
+    return res.error;
 }
 
 #endif /* ARCH_VM_H */

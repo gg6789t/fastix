@@ -39,6 +39,10 @@ int64_t v_umount(const char *target);
 int64_t v_fcntl(int64_t fd, uint64_t cmd, uint64_t arg);
 int64_t v_dup(int64_t fd);
 int64_t v_dup3(int64_t fd, int64_t newfd, uint64_t flags);
+int64_t v_fsync(int64_t fd);
+int64_t v_fdatasync(int64_t fd);
+int64_t v_sync(void);
+int64_t v_syncfs(int64_t fd);
 
 /* Writes `s` (with its NUL) to a file. Returns 0 or -errno. */
 int64_t v_put_file(const char *path, const char *s, uint64_t mode);

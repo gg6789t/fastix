@@ -44,6 +44,8 @@ int start_execve(struct call *c);
 int start_spawn(struct call *c);
 int start_pipe2(struct call *c);
 int start_eventfd2(struct call *c);
+int start_mmap_file(struct call *c);
+enum outcome sys_msync(struct call *c);
 enum outcome sys_io_rw(struct call *c, bool is_write);
 
 #endif /* PROCD_SERVER_INTERNAL_H */

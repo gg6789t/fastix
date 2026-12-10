@@ -26,7 +26,6 @@ upstream-warning ld.lld: warning: address (0xffffffffc0  # seL4 kernel.elf secti
 
 # --- functions over 50 lines, written before this check existed; split each when next changed ---
 long-function drivers/uart_pl011/main.c handle_req  # existed before the check
-long-function drivers/virtio_blk/main.c handle_req  # existed before the check
 long-function drivers/virtio_rng/main.c drv_main  # existed before the check
 long-function libs/libdriver/dtb.c dtb_find_compat  # existed before the check
 long-function libs/libdriver/virtio.c virtio_init  # existed before the check

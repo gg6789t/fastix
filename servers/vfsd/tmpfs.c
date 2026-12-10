@@ -1,9 +1,9 @@
-/* tmpfs.c - in-memory filesystem (see tmpfs.h). */
+/* tmpfs.c - in-memory filesystem backed by the unified page cache (see tmpfs.h). */
 #include <fastix/errno.h>
 #include <libos/list.h>
 #include <libos/mem.h>
-#include <libos/radix.h>
 
+#include "pcache.h"
 #include "tmpfs.h"
 
 #define PAGE         FASTIX_PAGE_SIZE
@@ -32,22 +32,21 @@ struct tnode {
     struct tdirent *self;     /* directories: own entry in the parent (NULL for the root) */
     struct list_node entries; /* directories */
     uint64_t next_cookie;     /* directories */
-    struct radix_tree pages;  /* regular files: page index -> data page */
     char *target;             /* symlinks */
 };
 
-static struct slab_cache fs_cache, node_cache, dirent_cache, page_cache, radix_nodes;
+static struct slab_cache fs_cache, node_cache, dirent_cache;
 static struct slab_cache link_small, link_mid, link_big; /* symlink targets by size */
+static uint64_t tmpfs_live_pages;
 static const struct vnode_ops tmpfs_ops;
 
 void tmpfs_module_init(void)
 {
+    pcache_ensure_init();
     struct slab_provider pp = vfs_page_provider();
     slab_init(&fs_cache, "tmpfs", sizeof(struct tmpfs), pp);
     slab_init(&node_cache, "tmpfs_node", sizeof(struct tnode), pp);
     slab_init(&dirent_cache, "tmpfs_dirent", sizeof(struct tdirent), pp);
-    slab_init(&page_cache, "tmpfs_page", PAGE, pp);
-    slab_init(&radix_nodes, "tmpfs_radix", radix_node_size(), pp);
     slab_init(&link_small, "tmpfs_link64", 64, pp);
     slab_init(&link_mid, "tmpfs_link512", 512, pp);
     slab_init(&link_big, "tmpfs_link4k", FASTIX_PATH_MAX, pp);
@@ -60,7 +59,7 @@ static struct slab_cache *link_cache(size_t len)
 
 struct tmpfs_stats tmpfs_stats(void)
 {
-    return (struct tmpfs_stats){ node_cache.in_use, page_cache.in_use };
+    return (struct tmpfs_stats){ node_cache.in_use, tmpfs_live_pages };
 }
 
 static struct tnode *T(struct vnode *v)
@@ -112,8 +111,10 @@ static struct tnode *node_new(struct tmpfs *fs, uint32_t mode, uint32_t uid, uin
         t->next_cookie = FIRST_COOKIE;
     } else {
         t->v.nlink = 1;
+        if (vnode_is_reg(&t->v)) {
+            pcache_vnode_init(&t->v, true); /* RAM-only: pinned until unlink/truncate */
+        }
     }
-    radix_init(&t->pages, &radix_nodes);
     return t;
 }
 
@@ -330,86 +331,36 @@ static int t_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out)
     return 0;
 }
 
-/* ---- file data ---- */
+/* ---- file data (unified page cache) ---- */
+
+static int t_page_charge(struct vnode *v, int64_t delta)
+{
+    struct tnode *t = T(v);
+    if (delta > 0) {
+        if (t->fs->pages >= t->fs->max_pages) {
+            return -FASTIX_ENOSPC;
+        }
+        t->fs->pages++;
+        tmpfs_live_pages++;
+    } else if (delta < 0) {
+        t->fs->pages--;
+        tmpfs_live_pages--;
+    }
+    return 0;
+}
 
 static int64_t t_read(struct vnode *v, uint64_t off, void *buf, size_t len)
 {
-    if (off >= (uint64_t)v->size) {
-        return 0;
-    }
-    uint64_t end = off + len < (uint64_t)v->size ? off + len : (uint64_t)v->size;
-    uint8_t *dst = buf;
-    for (uint64_t pos = off; pos < end;) {
-        size_t in = (size_t)(pos % PAGE);
-        size_t n = PAGE - in < end - pos ? PAGE - in : (size_t)(end - pos);
-        const uint8_t *page = radix_get(&T(v)->pages, pos / PAGE);
-        if (page != NULL) {
-            memcpy(dst, page + in, n);
-        } else {
-            memset(dst, 0, n); /* a hole */
-        }
-        dst += n;
-        pos += n;
-    }
-    return (int64_t)(end - off);
-}
-
-static uint8_t *page_for_write(struct tnode *t, uint64_t index)
-{
-    uint8_t *page = radix_get(&t->pages, index);
-    if (page != NULL || t->fs->pages >= t->fs->max_pages) {
-        return page;
-    }
-    page = slab_alloc(&page_cache);
-    if (page == NULL) {
-        return NULL;
-    }
-    memset(page, 0, PAGE);
-    if (radix_set(&t->pages, index, page, NULL) != 0) {
-        slab_free(&page_cache, page);
-        return NULL;
-    }
-    t->fs->pages++;
-    return page;
+    return pcache_read(v, off, buf, len);
 }
 
 static int64_t t_write(struct vnode *v, uint64_t off, const void *buf, size_t len)
 {
-    if (off > TMPFS_MAX_FILE_SIZE || len > TMPFS_MAX_FILE_SIZE - off) {
-        return -FASTIX_EFBIG;
+    int64_t n = pcache_write(v, off, buf, len, TMPFS_MAX_FILE_SIZE, true);
+    if (n >= 0) {
+        touch(v, true);
     }
-    const uint8_t *src = buf;
-    uint64_t done = 0;
-    while (done < len) {
-        uint64_t pos = off + done;
-        size_t in = (size_t)(pos % PAGE);
-        size_t n = PAGE - in < len - done ? PAGE - in : (size_t)(len - done);
-        uint8_t *page = page_for_write(T(v), pos / PAGE);
-        if (page == NULL) {
-            break;
-        }
-        memcpy(page + in, src + done, n);
-        done += n;
-    }
-    if (done == 0 && len > 0) {
-        return -FASTIX_ENOSPC;
-    }
-    if (off + done > (uint64_t)v->size) {
-        v->size = (int64_t)(off + done);
-    }
-    touch(v, true);
-    return (int64_t)done;
-}
-
-static void free_pages_from(struct tnode *t, uint64_t first)
-{
-    uint64_t idx;
-    void *page;
-    while ((page = radix_next(&t->pages, first, &idx)) != NULL) {
-        (void)radix_del(&t->pages, idx);
-        slab_free(&page_cache, page);
-        t->fs->pages--;
-    }
+    return n;
 }
 
 static int t_truncate(struct vnode *v, uint64_t size)
@@ -417,14 +368,7 @@ static int t_truncate(struct vnode *v, uint64_t size)
     if (size > TMPFS_MAX_FILE_SIZE) {
         return -FASTIX_EFBIG;
     }
-    struct tnode *t = T(v);
-    if (size < (uint64_t)v->size) {
-        free_pages_from(t, (size + PAGE - 1) / PAGE);
-        uint8_t *last = size % PAGE != 0 ? radix_get(&t->pages, size / PAGE) : NULL;
-        if (last != NULL) {
-            memset(last + size % PAGE, 0, PAGE - size % PAGE); /* old bytes must read as 0 */
-        }
-    }
+    pcache_truncate(v, size);
     v->size = (int64_t)size;
     touch(v, true);
     return 0;
@@ -441,7 +385,7 @@ static int t_readlink(struct vnode *v, char *buf, size_t cap, size_t *len)
 static void t_free(struct vnode *v)
 {
     struct tnode *t = T(v);
-    free_pages_from(t, 0);
+    pcache_drop_vnode(v);
     if (t->target != NULL) {
         slab_free(link_cache((size_t)t->v.size), t->target);
     }
@@ -487,6 +431,7 @@ static const struct vnode_ops tmpfs_ops = {
     .truncate = t_truncate,
     .readlink = t_readlink,
     .readdir = t_readdir,
+    .page_charge = t_page_charge,
     .free = t_free,
     .destroy = t_destroy,
 };

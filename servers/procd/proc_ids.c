@@ -9,8 +9,10 @@
 #include <fastix/mman.h>
 #include <fastix/signal_abi.h>
 #include <fastix/vdso.h>
+#include <fastix/vfs_proto.h>
 #include <fastix/vspace.h>
 #include <libos/assert.h>
+#include <libos/mem.h>
 #include <libos/slab.h>
 #include "cspace.h"
 #include "futex.h"
@@ -256,4 +258,147 @@ uint32_t proc_umask(struct proc *p, uint32_t mask)
     p->umask = mask & 0777u;
     proc_sync_info(p);
     return old;
+}
+
+/* ---- procfs metadata queries from vfsd (Rank 30 -> Rank 10) ---- */
+
+static void srv_proc_next(unsigned *nret)
+{
+    uint32_t after = (uint32_t)seL4_GetMR(0);
+    uint32_t best = 0;
+    for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
+        struct proc *p = proc_table_at(i);
+        if (p != NULL && p->pid > after && (best == 0 || p->pid < best)) {
+            best = p->pid;
+        }
+    }
+    seL4_SetMR(0, 0);
+    seL4_SetMR(1, best);
+    *nret = 2;
+}
+
+static void srv_proc_info(unsigned *nret)
+{
+    struct proc *p = proc_get((uint32_t)seL4_GetMR(0));
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    uint8_t state = 'S';
+    if (p->zombie) {
+        state = 'Z';
+    } else if (p->stopped) {
+        state = 'T';
+    } else if (p->main_thread != NULL && p->main_thread->park_kind == PARK_NONE) {
+        state = 'R';
+    }
+    uint64_t vmas = p->vs != NULL ? p->vs->vmas.count : 0;
+    uint64_t pages = p->vs != NULL ? p->vs->pages.count : 0;
+    seL4_SetMR(0, 0);
+    seL4_SetMR(1, (uint64_t)p->ppid | ((uint64_t)p->pgid << 32));
+    seL4_SetMR(2, (uint64_t)p->sid | ((uint64_t)state << 32) | ((uint64_t)p->live_threads << 40));
+    seL4_SetMR(3, (uint64_t)p->uid | ((uint64_t)p->euid << 32));
+    seL4_SetMR(4, (uint64_t)p->gid | ((uint64_t)p->egid << 32));
+    seL4_SetMR(5, (vmas & 0xFFFFFFFFULL) | (pages << 32));
+    *nret = 6;
+}
+
+static void srv_proc_text(unsigned *nret)
+{
+    uint32_t pid = (uint32_t)seL4_GetMR(0);
+    uint32_t kind = (uint32_t)seL4_GetMR(1);
+    uint64_t off = seL4_GetMR(2);
+    struct proc *p = proc_get(pid);
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    const char *src = NULL;
+    size_t total = 0;
+    if (kind == FASTIX_PTEXT_COMM) {
+        src = p->comm;
+        while (total < sizeof(p->comm) && src[total] != '\0') {
+            total++;
+        }
+    } else if (kind == FASTIX_PTEXT_EXE) {
+        src = p->exe;
+        while (total < sizeof(p->exe) && src[total] != '\0') {
+            total++;
+        }
+    } else if (kind == FASTIX_PTEXT_CMDLINE) {
+        src = p->cmdline;
+        total = p->cmdline_len;
+    } else {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_EINVAL);
+        *nret = 1;
+        return;
+    }
+    if (off >= total) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    size_t n = total - (size_t)off;
+    if (n > FASTIX_IPC_INLINE_DATA_MAX) {
+        n = FASTIX_IPC_INLINE_DATA_MAX;
+    }
+    uint64_t words[6] = { 0 };
+    memcpy(words, src + off, n);
+    size_t nw = (n + 7u) / 8u;
+    seL4_SetMR(0, n);
+    for (size_t i = 0; i < nw; i++) {
+        seL4_SetMR((int)(1u + i), words[i]);
+    }
+    *nret = (unsigned)(1u + nw);
+}
+
+static void srv_proc_map(unsigned *nret)
+{
+    uint32_t pid = (uint32_t)seL4_GetMR(0);
+    uint64_t cursor = seL4_GetMR(1);
+    struct proc *p = proc_get(pid);
+    if (p == NULL) {
+        seL4_SetMR(0, (seL4_Word)(int64_t)-FASTIX_ENOENT);
+        *nret = 1;
+        return;
+    }
+    if (p->vs == NULL) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    struct rnode *rn = rtree_next(&p->vs->vmas, cursor);
+    if (rn == NULL) {
+        seL4_SetMR(0, 0);
+        *nret = 1;
+        return;
+    }
+    const struct vma *v = LIST_ENTRY(rn, struct vma, node);
+    seL4_SetMR(0, 1);
+    seL4_SetMR(1, v->node.start);
+    seL4_SetMR(2, v->node.end);
+    seL4_SetMR(3, (uint64_t)v->prot | ((uint64_t)v->flags << 32));
+    *nret = 4;
+}
+
+int proc_handle_vfs_query(seL4_MessageInfo_t info, unsigned *nret)
+{
+    switch (seL4_MessageInfo_get_label(info)) {
+    case FASTIX_SRV_PROC_NEXT:
+        srv_proc_next(nret);
+        return 1;
+    case FASTIX_SRV_PROC_INFO:
+        srv_proc_info(nret);
+        return 1;
+    case FASTIX_SRV_PROC_TEXT:
+        srv_proc_text(nret);
+        return 1;
+    case FASTIX_SRV_PROC_MAP:
+        srv_proc_map(nret);
+        return 1;
+    default:
+        return 0;
+    }
 }

@@ -15,6 +15,7 @@
 #include "cspace.h"
 #include "devboot.h"
 #include "exec.h"
+#include "fmap.h"
 #include "frame.h"
 #include "futex.h"
 #include "images.h"
@@ -117,6 +118,7 @@ static const char *setup(const seL4_BootInfo *bi)
         return "initramfs frames";
     }
     vms_module_init();
+    fmap_module_init();
     reply_module_init();
     sig_module_init();
     futex_module_init();

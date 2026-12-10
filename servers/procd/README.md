@@ -2,13 +2,14 @@
 
 The seL4 root task and process executive (AGENTS.md 6.3 B).
 
-**Current (Phase 4D):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
+**Current (Phase 4E):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
 into shared read-only frames, spawns isolated `devd` (handing over the runtime DTB, Device
 Untypeds, `IRQControl`, a 4 MB RAM untyped, and the shared initramfs mapping), starts PID 1 from
 `/bin/vmtest` in `initramfs.cpio`, starts `vfsd` as a system process (PID 2) with the same
-initramfs mapping, and serves process lifecycle, VM, signals, timers, threads, futex, pipes,
-eventfd, file-backed `execve`/`posix_spawn_fast`, and downward Rank 20/30 → Rank 10 server control
-calls in a single-threaded event loop.
+initramfs mapping and a reserved 16 MB page-cache window (`FASTIX_VFSD_PCACHE_BASE`), and serves
+process lifecycle, VM (including file-backed `mmap`/`msync` over the unified page cache), signals,
+timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`, and downward Rank
+20/30 → Rank 10 server control calls in a single-threaded event loop.
 
 - **IPC operations:**
   - Process & thread: `exit` (thread), `exit_group`, `fork`, `vfork`, `posix_spawn_fast`, `execve`
@@ -17,7 +18,8 @@ calls in a single-threaded event loop.
     `thread_create`, `set_tid_address`, `set_tls`, `getpid`/`getppid`/`gettid`,
     `getpgid`/`setpgid`/`getsid`/`setsid`, `get/set{uid,euid,reuid,resuid,gid,egid,regid,resgid}`,
     `umask`, `sched_yield`.
-  - Memory: `brk`, `mmap` (anonymous `MAP_PRIVATE` & `MAP_SHARED`), `munmap`, `mprotect`.
+  - Memory: `brk`, `mmap` (anonymous and file-backed `MAP_PRIVATE`/`MAP_SHARED`), `munmap`,
+    `mprotect`, `msync`.
   - Signals: `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`, `rt_sigreturn`,
     `sigaltstack`, `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`.
   - Timers: `clock_gettime`, `nanosleep`, `clock_nanosleep`, `setitimer`/`getitimer` (`ITIMER_REAL`),
@@ -29,9 +31,10 @@ calls in a single-threaded event loop.
     (updates VDSO `realtime_offset_ns` under seqlock), `FASTIX_SRV_REGISTER_DRV` (stores driver
     `service_ep` caps registered by `devd`).
   - From `vfsd` (`FASTIX_SRVID_VFSD`, rank 30 → 10): `FASTIX_SRV_VFS_WORK` (pull the next work
-    item: `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`), `FASTIX_SRV_OBJ_RELEASE`,
-    `FASTIX_SRV_OBJ_SETFL`, `FASTIX_SRV_INITRAMFS_INFO`, `FASTIX_SRV_GET_DRV_EP`, and `procfs`
-    queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
+    item: `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`, `MMAP_OPEN`, `MMAP_CLOSE`, `MMAP_FAULT`,
+    `MSYNC`), `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`, `FASTIX_SRV_INITRAMFS_INFO`,
+    `FASTIX_SRV_GET_DRV_EP`, `FASTIX_SRV_PCACHE_{ALLOC,FREE,INVALIDATE,WRPROTECT,DMA_BEGIN,DMA_END}`,
+    and `procfs` queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
   - With `FASTIX_TEST_HOOKS`: test labels in `fastix/abi.h` (ping, stats, vm stats, last kill, ipc
     count, spawn, get driver endpoint).
 - **Faults:** VM faults resolve demand-zero, COW, sole-owner upgrade, and shared pages; unhandled
@@ -39,8 +42,10 @@ calls in a single-threaded event loop.
 - **Modules and data structures:**
   - `cspace.c`, `kobj.c` (on the shared `libs/libos/alloc/kalloc.c`), `heap.c`, `frame.c`: two-level
     procd CSpace (65,536 slots), buddy untyped objects, slab heap, pooled refcounted 4 KB frames.
-  - `vmspace.c` (+ `vm_user.c`: checked reads/writes of user memory, `vm_internal.h`): refcounted `vmspace` (shared during `vfork`), VMA/page `rtree`s, lazy `anon_shm`
-    backing for `MAP_SHARED`, safe `vms_read`/`vms_write_user`.
+  - `vmspace.c` (+ `vm_user.c`: checked reads/writes and file-VMA helpers, `fmap.c`: page-cache
+    frame table + `file_map` registry + async file `mmap`/fault/`msync`, `vm_internal.h`):
+    refcounted `vmspace` (shared during `vfork`), VMA/page `rtree`s, lazy `anon_shm` backing for
+    anonymous `MAP_SHARED`, and unified page-cache sharing for `VMA_FILE`.
   - `loader.c`, `exec.c`, `images.c`: ELF64 + `#!` loader, System V stack/auxv (`AT_SYSINFO_EHDR`),
     `execve` and `posix_spawn_fast`.
   - `proc.c` (+ `thread.c`: threads; `proc_ids.c`: groups, sessions, credentials; `proc_internal.h`): process table, `struct thread` list, lazy level-2 `THREAD_CNODE`, `fork`/`vfork`,

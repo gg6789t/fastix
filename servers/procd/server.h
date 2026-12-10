@@ -14,6 +14,10 @@ LIBOS_MUST_CHECK int server_init(void);
 
 seL4_CPtr server_endpoint(void);
 
+struct proc;
+/* Terminates `p` due to an unhandled fault and records last_kill for tests. */
+void server_kill_by_fault(struct proc *p, int sig, int code, uint64_t addr);
+
 /* Serves forever; stops QEMU with PID 1's exit status when PID 1 ends. */
 _Noreturn void server_run(void);
 

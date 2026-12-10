@@ -21,6 +21,7 @@
 #include "images.h"
 #include "kobj.h"
 #include "proc.h"
+#include "proc_internal.h"
 #include "server.h"
 #include "vdso.h"
 
@@ -334,8 +335,15 @@ int devboot_install_drv_ep(struct proc *p, uint32_t kind)
     }
     seL4_CPtr dst = FASTIX_CAP_DRV_FIRST + kind;
     (void)seL4_CNode_Delete(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS);
-    seL4_Error err = seL4_CNode_Copy(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
-                                     drv_ep_slots[kind], seL4_WordBits, seL4_AllRights);
+    seL4_Error err;
+    if (p->is_server && kind == FASTIX_DRV_BLK) {
+        /* Only trusted system servers (vfsd) receive CanGrant + BLK_BADGE_DMA. */
+        err = seL4_CNode_Mint(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                              drv_ep_slots[kind], seL4_WordBits, seL4_AllRights, BLK_BADGE_DMA);
+    } else {
+        err = seL4_CNode_Copy(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                              drv_ep_slots[kind], seL4_WordBits, CLIENT_EP_RIGHTS);
+    }
     return kobj_sel4_err(err);
 }
 
