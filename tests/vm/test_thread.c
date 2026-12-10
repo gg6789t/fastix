@@ -63,9 +63,23 @@ static void join_ctid(volatile uint32_t *ctid)
 static uint8_t thr_stacks[NUM_THREADS][THREAD_STACK] __attribute__((aligned(16)));
 static volatile uint32_t thr_ctids[NUM_THREADS];
 static _Atomic uint32_t tls_ok_count;
+static volatile uint32_t tls_gate; /* 0 = workers wait, 1 = go */
+
+/* Keeps every worker alive until all are created, so each batch reaches the same peak number
+ * of live threads. procd keeps its thread records and reply objects in pools that never shrink;
+ * if batch 2 reached a higher peak than the warm-up batch, the pool growth would look like a
+ * leak. Workers spin with sched_yield instead of sleeping on a futex, because each sleeping
+ * thread holds one reply object and how many sleep at once depends on timing. */
+static void wait_gate(void)
+{
+    while (__atomic_load_n(&tls_gate, __ATOMIC_ACQUIRE) == 0) {
+        (void)fastix_sys0(FASTIX_SYS_sched_yield);
+    }
+}
 
 static void tls_worker(uint64_t idx)
 {
+    wait_gate();
     uint64_t expect_tls = 0x100000ULL + idx * 0x1234ULL;
     uint64_t got_tls = arch_read_tpidr();
     int64_t tid = fastix_sys0(FASTIX_SYS_gettid);
@@ -85,14 +99,19 @@ static int run_tls_batch(void)
 {
     int ok = 1;
     atomic_store_explicit(&tls_ok_count, 0, memory_order_relaxed);
+    __atomic_store_n(&tls_gate, 0, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_THREADS; i++) {
         thr_ctids[i] = 1;
         uint64_t tls = 0x100000ULL + (uint64_t)i * 0x1234ULL;
         int64_t tid = sys_thread_create(
             tls_worker, thr_stacks[i] + THREAD_STACK, (uint64_t)i, tls, &thr_ctids[i],
             FASTIX_CLONE_SETTLS | FASTIX_CLONE_CHILD_SETTID | FASTIX_CLONE_CHILD_CLEARTID);
-        ok &= tid > 0;
+        if (tid <= 0) {
+            thr_ctids[i] = 0; /* no thread: nothing to join (joining would wait forever) */
+            ok = 0;
+        }
     }
+    __atomic_store_n(&tls_gate, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < NUM_THREADS; i++) {
         join_ctid(&thr_ctids[i]);
     }

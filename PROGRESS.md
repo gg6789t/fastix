@@ -12,6 +12,7 @@
 - [ ] 4F `ext2`: read/write `ext2` on `virtio_blk`, reboot persistence verified across two QEMU boots, unlinked-but-open files freed on last close.
 
 ## Done Log
+- 2026-12-10: Fixed two flaky QEMU tests (`threads_tls_cleartid_zero_leak` failed ~1 in 8 runs, `pipe_eof_epipe_sigpipe_nonblock_zero_leak` ~1 in 40); both were test bugs, not OS bugs. The thread test's warm-up batch did not always reach the peak of live threads, so procd's thread-record pool grew by one 4 KB page in the measured batch; workers now wait at a start gate (spinning with `sched_yield`, so no extra reply objects are held), and a failed thread create no longer makes the join wait forever. The pipe test let the child write before the parent closed its read end, so no SIGPIPE; the read end is now closed before `fork`. `vmtest_same_stats` now prints every differing counter. Verified: clean build, 0 Fastix warnings; host 12/12; QEMU 55/55 in 80 of 80 runs; a planted thread-exit leak is still caught; forcing the child to run first now passes (failed before the fix).
 - 2026-11-30: **Phase 4D done**: added `libos/cpio`, `tools/mkinitramfs.py`, `vfsd/{cpiofs,devfs,procfs}.c`, `elf_open_reader()`, async file-backed `execve`/`posix_spawn_fast` via `FASTIX_VFSW_EXEC_LOAD`, shared read-only `initramfs.cpio` frames for `devd` and `vfsd`, and ADR 0004. Verified: clean build (`rm -rf build build-host && tools/build.sh`) 0 Fastix warnings; host 12/12 under ASan+UBSan (`test_cpio` 200 seeds); QEMU 55/55 (5 new tests, 0 leaks); 4 planted bugs caught.
 - 2026-11-19: **Phase 4C done** (`d049064`): `servers/vfsd/` (FD tables, OFDs, mount table, path walker, tmpfs, ~30 file calls), `procd/vfslink.c`, pipes/eventfds moved onto vfsd's FD table, ADR 0003; host 11/11, QEMU 50/50.
 - 2026-11-19: Added `waitid` and `rt_sigtimedwait` (+ thread-directed wake fix) to `procd` (`df4c405`, `16d92a3`).
@@ -27,6 +28,7 @@
 3. Phase 5: static `musl` libc port + `fastix-cc` sysroot (`libc-test`, Lua, SQLite3).
 
 ## Known Issues & Open Questions
+- `procd` keeps thread records, reply objects, and other slab pages at their peak size (warm pools, never shrunk). Zero-leak tests must warm them to the same peak before the "before" snapshot, or pool growth looks like a leak.
 - `virtio_blk` moves one 512-byte sector per message (slow). Before `ext2` (4F), Step 4E must upgrade its data path to DMA directly into `vfsd` page-cache frames (AGENTS.md 6.3 D).
 - On QEMU `virt`, 512-byte VirtIO-MMIO slots pack 8 per 4 KB page (`0x0a003000..0x0a003fff`), so `virtio_rng` and `virtio_blk` share a copy of that 4 KB MMIO page cap (isolated from PL011, PL031, GIC, and all RAM/DMA).
 - `vfsd` memory is never returned to `procd` (slab caches and the client table keep their pages); 1024 FDs per process (no `RLIMIT_NOFILE` yet).

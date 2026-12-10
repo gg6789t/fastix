@@ -86,7 +86,8 @@ struct vm_test_stats vmtest_get_stats(void)
 
 int vmtest_same_stats(struct vm_test_stats a, struct vm_test_stats b)
 {
-    for (int i = 0; i < 6; i++) {
+    int same = 1;
+    for (int i = 0; i < 6; i++) { /* print every difference: it tells which resource moved */
         if (a.v[i] != b.v[i]) {
             kprint_str("  stats differ at index ");
             kprint_u64((uint64_t)i);
@@ -95,10 +96,10 @@ int vmtest_same_stats(struct vm_test_stats a, struct vm_test_stats b)
             kprint_str(" -> ");
             kprint_u64(b.v[i]);
             kprint_str("\n");
-            return 0;
+            same = 0;
         }
     }
-    return 1;
+    return same;
 }
 
 void vmtest_report(const char *name, int ok)

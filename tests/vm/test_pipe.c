@@ -97,15 +97,16 @@ static int run_pipe_basic_once(void)
     struct fastix_sigaction dfl = { .handler = FASTIX_SIG_DFL };
     ok &= fastix_sys3(FASTIX_SYS_rt_sigaction, FASTIX_SIGPIPE, (uint64_t)(uintptr_t)&dfl, 0) == 0;
 
-    /* Default SIGPIPE terminates child. */
+    /* Default SIGPIPE terminates child. The read end is closed before fork: if the parent still
+     * held it when the child writes (the child may run first), the write would succeed. */
     ok &= sys_pipe2(fds, 0) == 0;
+    ok &= sys_close(fds[0]) == 0;
     int64_t c = fastix_sys0(FASTIX_SYS_fork);
     if (c == 0) {
-        (void)sys_close(fds[0]);
         (void)sys_write(fds[1], "boom", 4);
         vmtest_exit(0);
     }
-    ok &= sys_close(fds[0]) == 0 && sys_close(fds[1]) == 0;
+    ok &= sys_close(fds[1]) == 0;
     ok &= c > 0 && vmtest_wait4(c, &st, 0) == c && st == FASTIX_W_SIGNALED(FASTIX_SIGPIPE);
 
     /* dup & fcntl F_GETFL/F_SETFL/F_GETFD/F_SETFD */
