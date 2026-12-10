@@ -1,7 +1,7 @@
 # Fastix Progress
 
 ## Current Phase
-**Phase 4: Drivers, VFS & Storage (`devd`, `vfsd`, Unified Page Cache, `ext2`).** Steps 4A–4E are complete and verified (2026-12-10). Next: Step 4F (read/write `ext2` on `virtio_blk` with reboot persistence).
+**Phase 4: Drivers, VFS & Storage (`devd`, `vfsd`, Unified Page Cache, `ext2`).** Steps 4A–4F are complete and verified (2026-12-10). Next: Phase 5 (static `musl` libc). Phase 4 deliverables outside Steps 4A–4F (GPT/MBR partitions, `fcntl` locks/`flock`, an isolated timer driver) are listed under Known Issues.
 
 ## Phase 4 Checklist
 - [x] 4A Foundations: `libs/libos` hash table (`hashtab.{h,c}`) and 16-way sparse radix tree (`radix.{h,c}`) with 200-seed model-checked host tests (`test_hashtab`, `test_radix`), plus `libs/libdriver` (bounds-checked FDT/DTB parser tested on `build/qemu-arm-virt.dtb` + 200 fuzz seeds in `test_dtb`, MMIO barriers, DMA cache maintenance, IRQ handler wrapper, shared VirtIO-MMIO v1/v2 split-virtqueue helper).
@@ -9,9 +9,10 @@
 - [x] 4C `vfsd` core (+ `tmpfs`, moved from 4D): `vfsd` runs as a system process (PID 2); mount table, path walker (`.`/`..` across mounts, symlinks with ELOOP at 40, trailing slashes, permissions), per-process FD tables and OFDs per AGENTS.md 6.4, exported FD table read by `procd` for pipes/eventfds, fork/exec/spawn wait for vfsd (`docs/adr/0003-vfsd-core.md`).
 - [x] 4D Filesystems I (`cpiofs`, `devfs`, `procfs`) + file-backed `execve`: deterministic `initramfs.cpio` (`tools/mkinitramfs.py`) shared read-only with `devd` (loads `/lib/drivers/*` via `libos/cpio`, no embedded drivers) and `vfsd` (unpacks into root `tmpfs` via `cpiofs.c`); `execve`/`posix_spawn_fast` load real files and `#!` scripts from `vfsd` asynchronously (`FASTIX_VFSW_EXEC_LOAD`, `elf_open_reader`, `S_ISUID`/`S_ISGID`, `docs/adr/0004-initramfs-and-exec.md`); `devfs` (`/dev/{null,zero,full,random,urandom,console,vda,pts,shm}`); `procfs` (`/proc/{self,version,uptime,mounts,meminfo,cpuinfo,loadavg,stat,kmsg}`, `/proc/<pid>/{stat,status,cmdline,environ,maps,exe,cwd,fd/}`). Verified: clean build 0 Fastix warnings; `tools/test_host.sh` 12/12 (new `test_cpio` 200-seed fuzz + unpack leak check, extended `test_elf`); `tests/run_qemu_tests.py` 55/55 (5 new tests, 0 leaks); 4 planted bugs caught.
 - [x] 4E Unified page cache + file-backed `mmap` + `virtio_blk` direct DMA: evaluated sDDF (`docs/adr/0005-page-cache-and-blk-dma.md`); added host-testable `vfsd/pcache.{h,c}` backed by `procd` frames (`FASTIX_VFSD_PCACHE_BASE`, up to 4096 pages), migrated `tmpfs` and `/dev/vda` onto `pcache`, added `fsync`/`fdatasync`/`sync`/`syncfs`, `procd/fmap.{h,c}` (`mmap` `MAP_SHARED`/`MAP_PRIVATE`, COW, `fork`, `msync`, `SIGBUS` past EOF & after `ftruncate`, `WRPROTECT` dirty tracking), and `virtio_blk` direct 4 KB page-cache DMA (`BLK_OP_DMA_READ`/`WRITE`/`FLUSH` restricted by `BLK_BADGE_DMA`). Verified: `tools/check.sh` ALL CHECKS PASSED (clean build 0 Fastix warnings, host 13/13 incl. 200-seed `test_pcache`, QEMU 60/60 incl. 5 new tests with 0 leaks, 5 planted bugs caught).
-- [ ] 4F `ext2`: read/write `ext2` on `virtio_blk`, reboot persistence verified across two QEMU boots, unlinked-but-open files freed on last close.
+- [x] 4F `ext2`: read/write `ext2` on `virtio_blk` (`servers/vfsd/ext2_*.c`, `docs/adr/0006-ext2.md`): 1/2/4 KB blocks, direct to triple-indirect blocks, sparse files, fast/slow symlinks, hard links, directory `rename`, bitmaps, clean-unmount flag; file data in each file's page-cache pages with direct DMA, metadata through the `/dev/vda` cache with per-sector dirty tracking; `page_mkwrite` and `sync_fs` vnode ops; unlinked-but-open files freed on last close. Host tools: `tools/ext2img.py` (deterministic images + consistency checker). Verified across two QEMU boots per block size, checked on the host after each boot.
 
 ## Done Log
+- 2026-12-10: **Step 4F done**: `ext2` read/write in `vfsd` (`ext2_super.c`, `ext2_alloc.c`, `ext2_inode.c`, `ext2_file.c`, `ext2_dir.c`, `ext2.h`, `ext2_fmt.h`), `blkio.h` + `devfs_blk_io()` (sector DMA for disk filesystems), per-sector dirty masks in `pcache` (`writepage` gets the changed sectors; `devfs` writes only those), `pcache_forget_range`/`pcache_writeback`, vnode ops `page_mkwrite` (blocks allocated on a shared-mapping write fault) and `sync_fs` (`sync`/`syncfs`), `mount -t ext2 /dev/vda`, ADR 0006, and `tools/ext2img.py` (mkfs/cat/ls/check). Verified: `tools/check.sh` ALL CHECKS PASSED; host 14/14 incl. new `test_ext2` (1/2/4 KB images, 120 seeds x 400 ops vs a model with remounts and a 32-page cache, links, unlinked-open, directories, triple-indirect and maximum-size files, `ENOSPC`, write errors, `page_mkwrite`, 200 damaged images; host checker after unmounts); QEMU 62 + 24 ext2 tests in 5 boots (two boots each on 1 KB and 4 KB images incl. a pipe read by `procd` into a mapped hole and a child exiting with unsaved data; host consistency + byte checks after each boot); 6 planted bugs caught (whole-page write-back, no forget on free, stale indirect peek, no tail zeroing, no `page_mkwrite`, and in `procd` a page-in write fault sent as a read).
 - 2026-12-10: Added the `fastix-change-review` agent skill (`.agents/skills/fastix-change-review/SKILL.md`), the self-review to do after `tools/check.sh` passes: other code paths touching the change, data loss, lowered limits, outside-in tests, rules the checker misses, complete Known Issues. `GEMINI.md` and `CLAUDE.md` point to it. Docs only.
 - 2026-12-10: Fixed review findings in Phase 4E (ADR 0005 update): `procd` wrote into clean `MAP_SHARED` file pages without telling `vfsd` (changes never reached the disk) and failed with `-EFAULT` on not-yet-loaded file pages; it now pages them in through `vfsd` and the call repeats (`-FASTIX_EPAGEIN`, `vms_user_check` before pipe/eventfd reads and `wait4`/`waitid`). `pcache` now marks pages clean before writeback (a change during writeback was lost) and `sync` cannot loop on a failing page; the cache window grew to 128 MB with a 4 MB disk reserve (16 MB of `tmpfs` used to starve `/dev/vda`); the test-only frame backend and hard-coded 4096 left `vfsd` (`tests/host/host_pcache.c`); `MMAP_OPEN` reuses its work item for `MMAP_CLOSE` (no vnode leak on `-ENOMEM`). Verified: `tools/check.sh` ALL CHECKS PASSED (0 Fastix warnings; host 13/13 with new writeback-race, failing-sync and RAM-only-limit checks; QEMU 62/62 with 2 new tests: procd page-in for pipe/eventfd/`wait4` and `/dev/vda` `msync`, a 20 MB `tmpfs` file); 4 planted bugs caught (each old bug put back).
 - 2026-12-10: **Phase 4E done**: evaluated sDDF (`docs/adr/0005-page-cache-and-blk-dma.md`), built unified page cache (`servers/vfsd/pcache.{h,c}`, `servers/procd/fmap.{h,c}`), migrated `tmpfs` and `/dev/vda` onto it, added file-backed `mmap`/`msync` + `fsync`/`fdatasync`/`sync`/`syncfs` (`MAP_SHARED`/`MAP_PRIVATE` coherency, COW, `SIGBUS` on EOF/`ftruncate`, `WRPROTECT` dirty re-arming), upgraded `virtio_blk` to direct page-cache DMA (`BLK_OP_DMA_READ`/`WRITE`/`FLUSH`, guarded by `BLK_BADGE_DMA`), and shrunk `tools/rules_allow.txt` by 1 (`virtio_blk/main.c handle_req`). Verified via `tools/check.sh` (host 13/13, QEMU 60/60, 0 leaks, 5 planted bugs caught).
@@ -30,9 +31,8 @@
 - 2026-11-19: Phase 0 done (`54fe7c5`): seL4 17.0.0 boots procd in QEMU.
 
 ## Next Steps
-1. Step 4F: read/write `ext2` on `virtio_blk` (plugging `readpage`/`writepage`/`sync` into the unified page cache) with reboot persistence across two QEMU boots and unlinked-but-open file reclamation.
-2. Phase 5: static `musl` libc port + `fastix-cc` sysroot (`libc-test`, Lua, SQLite3).
-3. Phase 6: `ttyd` (termios + PTYs), PID 1 `init`, `dash` shell, `toybox`, and `onetrue-awk`.
+1. Phase 5: static `musl` libc port + `fastix-cc` sysroot (`libc-test`, Lua, SQLite3).
+2. Phase 6: `ttyd` (termios + PTYs), PID 1 `init`, `dash` shell, `toybox`, and `onetrue-awk`.
 
 ## Known Issues & Open Questions
 - `tools/rules_allow.txt` lists 53 functions over 50 lines, `servers/vfsd/procfs.c` (876 lines), and 4 files with ARM-only code outside `arch/` (must move before the x86_64 port). Split/move them when next touched and delete their entries.
@@ -44,6 +44,8 @@
 - `read`/`write` on pipes ask `vfsd` first and then `procd` (one extra IPC) until Phase 5's FD-owner cache in `libfastix_sys`.
 - If `vfsd` crashes, all files are gone (no restart yet); `/proc/<pid>/environ` and `/proc/kmsg` currently read as empty (0 bytes).
 - `servers/procd/ticker.c` stays active on `qemu-arm-virt` per `docs/adr/0002-timer.md` (no safe isolated MMIO timer on `qemu-arm-virt`).
+- `ext2` (ADR 0006): a file's cached pages are dropped on last close (no inode cache yet, so reopening reads the disk); `fsync` flushes all dirty metadata of the filesystem; a write-back error during `umount` cannot be reported, and one during eviction or last close is reported only by the next `sync`/`syncfs` (not `fsync`); reading `/dev/vda` while mounted may show old file data and writing it can corrupt the filesystem; no journal and no `fsck` in Fastix, so a crash can leak blocks or leave orphan inodes; `st_blocks` comes from the size, not the blocks used; unsupported `ro_compat` features refuse the mount with `-EINVAL` (no read-only mounts yet); `mknod`/device inodes cannot be created; `tools/ext2img.py check` is our own checker, not `e2fsck` (e2fsprogs is not installed).
+- Phase 4 deliverables not in Steps 4A–4F: GPT/MBR partitions for `virtio_blk`, `fcntl` record locks/`flock`, and an isolated timer driver (`ticker.c` stays, ADR 0002). Owner to decide when they land.
 - `timerfd_*` and `signalfd4` are not implemented yet (they can use `vfsd`'s FD table); `ITIMER_VIRTUAL`/`ITIMER_PROF` need CPU-time accounting (Phase 5–7).
 
 ## Key Numbers (QEMU TCG on Apple Silicon, debug kernel, Fastix code -O2)
@@ -52,9 +54,9 @@
 | seL4 kernel `.text` + `.rodata` | 225,652 B | <= 250 KB |
 | `procd` own `.text` + `.rodata` (excl. embedded `devd`, `vfsd`, `initramfs.cpio`) | 95,924 B | <= 192 KB |
 | `devd` `.text` + `.rodata` (pure code; drivers live in `initramfs.cpio`) | 19,243 B | <= 32 KB |
-| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `cpiofs` + `devfs` + `procfs`) | 55,052 B | <= 160 KB |
+| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 75,372 B | <= 160 KB |
 | Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2.2 KB, `rtc_pl031` 0.2 KB, `virtio_rng` 3.7 KB, `virtio_blk` 4.1 KB, `fault_test` 0.2 KB | <= 32 KB each |
-| `initramfs.cpio` (4 user ELFs + 5 driver ELFs + scripts) | 113,608 B (111 KB) | — |
-| Full boot image (`fastix-image.elf`) | 647,144 B (632 KB) | <= 4 MB |
+| `initramfs.cpio` (4 user ELFs + 5 driver ELFs + scripts) | 126,672 B (124 KB) | — |
+| Full boot image (`fastix-image.elf`) | 697,320 B (681 KB) | <= 4 MB |
 | Pipe 4 MiB stream (QEMU TCG, not a benchmark) | ~103–112 MB/s | hardware target >= 4 GB/s |
-| All QEMU tests (62 tests), start to finish | ~10.7 s | whole run incl. QEMU start |
+| All QEMU tests (62 main + 24 ext2 in 5 boots), start to finish | ~23 s | whole run incl. 5 QEMU starts |

@@ -48,10 +48,15 @@ static void host_free(void *ctx, uint32_t pc_id, uint64_t mmap_id, uint64_t page
     }
 }
 
-void host_pcache_init(void)
+void host_pcache_init_limit(uint64_t max_pages, uint64_t max_pinned)
 {
     struct pcache_backend be = { .alloc_frame = host_alloc, .free_frame = host_free };
-    pcache_init(&be, HOST_FRAMES, HOST_FRAMES);
+    pcache_init(&be, max_pages < HOST_FRAMES ? max_pages : HOST_FRAMES, max_pinned);
+}
+
+void host_pcache_init(void)
+{
+    host_pcache_init_limit(HOST_FRAMES, HOST_FRAMES);
 }
 
 uint64_t host_pcache_live(void)

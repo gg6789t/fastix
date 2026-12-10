@@ -3,6 +3,7 @@
 #include <libos/mem.h>
 
 #include "devfs.h"
+#include "ext2.h"
 #include "fsops.h"
 #include "procfs.h"
 #include "tmpfs.h"
@@ -602,6 +603,22 @@ int64_t fs_newfstatat(struct client *c, const uint64_t a[6])
 
 /* ---- mounts (tmpfs, devfs, procfs; root only) ---- */
 
+/* Mounts the ext2 filesystem on the block device at path source_u (w2 is free here). */
+static int64_t mount_ext2(struct client *c, uint64_t source_u, struct vnode **root)
+{
+    static char src[FASTIX_PATH_MAX];
+    int64_t err = walk_at(c, FASTIX_AT_FDCWD, source_u, WALK_FOLLOW, src, &w2);
+    struct blk_io io;
+    if (err == 0) {
+        err = vnode_is_blk(w2.v) ? devfs_blk_io(w2.v, &io) : -FASTIX_ENOTBLK;
+    }
+    if (err == 0) {
+        err = ext2_mount(w2.v, &io, root);
+    }
+    walk_done(&w2);
+    return err;
+}
+
 int64_t fs_mount(struct client *c, const uint64_t a[6])
 {
     struct cred cr = client_cred(c);
@@ -617,6 +634,8 @@ int64_t fs_mount(struct client *c, const uint64_t a[6])
             fstype = "devfs";
         } else if (memcmp(path2, "procfs", 7) == 0) {
             fstype = "procfs";
+        } else if (memcmp(path2, "ext2", 5) == 0) {
+            fstype = "ext2";
         } else {
             err = -FASTIX_ENODEV;
         }
@@ -628,7 +647,9 @@ int64_t fs_mount(struct client *c, const uint64_t a[6])
         err = -FASTIX_EBUSY;
     }
     struct vnode *root = NULL;
-    if (err == 0) {
+    if (err == 0 && fstype[0] == 'e') {
+        err = mount_ext2(c, a[0], &root);
+    } else if (err == 0) {
         if (fstype[0] == 't') {
             err = tmpfs_new(MOUNT_TMPFS_BYTES, 01777u, &cr, &root);
         } else if (fstype[0] == 'd') {

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <fastix/config.h>
 #include <libos/compiler.h>
 #include <libos/list.h>
 
@@ -29,6 +30,10 @@ struct pcache_backend {
     void *ctx;
 };
 
+/* 512-byte sectors per page; pc_page.dirty_sects has one bit per sector. */
+#define PCACHE_SECTS (FASTIX_PAGE_SIZE / FASTIX_BLK_SECTOR_SIZE)
+_Static_assert(PCACHE_SECTS <= 8, "dirty_sects is 8 bits");
+
 struct pc_page {
     struct list_node lru_link;   /* in global lru_list when evictable */
     struct list_node dirty_link; /* in global dirty_list when dirty */
@@ -37,6 +42,7 @@ struct pc_page {
     uint32_t pc_id;              /* backend frame ID (>= 1) */
     uint8_t *data;               /* vfsd mapping of this physical frame */
     uint8_t dirty;               /* modified since last writeback */
+    uint8_t dirty_sects;         /* which sectors changed (bit i = sector i) while dirty */
     uint8_t evictable;           /* 1 for disk-backed pages, 0 for RAM-only (tmpfs) */
     uint16_t pin;                /* non-zero during active I/O (cannot be evicted) */
 };
@@ -69,6 +75,27 @@ LIBOS_MUST_CHECK int pcache_get_page(struct vnode *v, uint64_t index, bool mark_
 /* Marks an already-resident page dirty (used by mmap write faults). */
 void pcache_mark_dirty(struct pc_page *pg);
 
+/* Marks only the sectors overlapping [off, off + len) of the page dirty. */
+void pcache_mark_dirty_range(struct pc_page *pg, size_t off, size_t len);
+
+/* Drops pending writes of the whole sectors in [off, off + len) (a freed disk block must not be
+ * written back over its next owner). Clears the page's dirty state if nothing is left. */
+void pcache_forget_range(struct pc_page *pg, size_t off, size_t len);
+
+/* The cached page at `index`, or NULL; never reads from the backing store. */
+struct pc_page *pcache_lookup(struct vnode *v, uint64_t index);
+
+/* A pinned page is never evicted (keep it pinned while holding pointers into it). */
+static inline void pcache_pin(struct pc_page *pg)
+{
+    pg->pin++;
+}
+
+static inline void pcache_unpin(struct pc_page *pg)
+{
+    pg->pin--;
+}
+
 /* Reads up to `len` bytes from `v` at `off` into `buf` (clamped at v->size). */
 int64_t pcache_read(struct vnode *v, uint64_t off, void *buf, size_t len);
 
@@ -88,6 +115,9 @@ void pcache_drop_vnode(struct vnode *v);
 
 /* Writes back dirty pages of `v` in [start_page, end_page) and calls v->ops->sync. */
 int pcache_sync_range(struct vnode *v, uint64_t start_page, uint64_t end_page);
+
+/* Writes back all dirty pages of `v` without calling v->ops->sync. */
+LIBOS_MUST_CHECK int pcache_writeback(struct vnode *v);
 
 /* Writes back all dirty pages of `v` and calls v->ops->sync. */
 int pcache_sync_vnode(struct vnode *v);

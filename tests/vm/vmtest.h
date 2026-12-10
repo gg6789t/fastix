@@ -2,6 +2,7 @@
 #ifndef FASTIX_VMTEST_H
 #define FASTIX_VMTEST_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <fastix/abi.h>
@@ -29,5 +30,9 @@ void run_vfs_tests(void);
 void run_vfs_tests2(void);
 void run_fs4d_tests(void);
 void run_pcache_tests(void);
+
+/* Phase 4F: an ext2 disk attached instead of the scratch disk runs only these. */
+bool ext2_disk_attached(void);
+void run_ext2_tests(void);
 
 #endif /* FASTIX_VMTEST_H */

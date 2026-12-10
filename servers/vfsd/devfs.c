@@ -328,7 +328,51 @@ static int blk_refresh_size(struct vnode *v)
     return 0;
 }
 
-static int blk_dma_page(struct vnode *v, uint64_t page_idx, uint32_t pc_id, bool is_write)
+/* One DMA transfer of `count` sectors between disk `sector` and frame `pc_id` at `frame_off`:
+ * procd lends vfsd the frame cap for the call, then virtio_blk moves the data (blkio.h). */
+static int blk_xfer(void *ctx, uint32_t pc_id, uint8_t *page, uint32_t frame_off, uint64_t sector,
+                    uint32_t count, bool is_write)
+{
+    (void)ctx;
+    (void)page;
+    if (count == 0 || count > SECTS_PER_PAGE || frame_off % SECTOR_SIZE != 0 ||
+        frame_off + (uint64_t)count * SECTOR_SIZE > FASTIX_PAGE_SIZE) {
+        return -FASTIX_EINVAL;
+    }
+    int err = ensure_drv(FASTIX_DRV_BLK);
+    if (err != 0) {
+        return err;
+    }
+    uint64_t pmr[2] = { pc_id, is_write ? 1u : 0u };
+    int64_t brc = procd_call(FASTIX_SRV_PCACHE_DMA_BEGIN, 2, pmr);
+    if (brc != 0) {
+        return (int)brc;
+    }
+    seL4_SetCap(0, fastix_cptr_l1(FASTIX_CAP_PCACHE_XFER));
+    seL4_SetMR(0, sector);
+    seL4_SetMR(1, count);
+    seL4_SetMR(2, frame_off);
+    seL4_Word op = is_write ? BLK_OP_DMA_WRITE : BLK_OP_DMA_READ;
+    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(op, 0, 1, 3));
+    int64_t drc = (int64_t)seL4_GetMR(0);
+    int64_t erc = procd_call(FASTIX_SRV_PCACHE_DMA_END, 2, pmr);
+    return drc != 0 ? (int)drc : (int)erc;
+}
+
+static int blk_flush(void *ctx)
+{
+    (void)ctx;
+    int err = ensure_drv(FASTIX_DRV_BLK);
+    if (err != 0) {
+        return err;
+    }
+    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_FLUSH, 0, 0, 0));
+    return (int)(int64_t)seL4_GetMR(0);
+}
+
+/* Moves the sectors of page `page_idx` set in `sects` (runs of neighbours in one transfer). */
+static int blk_dma_page(struct vnode *v, uint64_t page_idx, uint32_t pc_id, bool is_write,
+                        uint8_t sects)
 {
     int err = blk_refresh_size(v);
     if (err != 0) {
@@ -339,24 +383,21 @@ static int blk_dma_page(struct vnode *v, uint64_t page_idx, uint32_t pc_id, bool
     if (start_sector >= total_sectors) {
         return -FASTIX_EINVAL;
     }
-    uint64_t count = total_sectors - start_sector;
-    if (count > SECTS_PER_PAGE) {
-        count = SECTS_PER_PAGE;
+    uint64_t left = total_sectors - start_sector;
+    unsigned n = left < SECTS_PER_PAGE ? (unsigned)left : SECTS_PER_PAGE;
+    for (unsigned i = 0; i < n && err == 0;) {
+        if (!(sects & (1u << i))) {
+            i++;
+            continue;
+        }
+        unsigned j = i;
+        while (j < n && (sects & (1u << j))) {
+            j++;
+        }
+        err = blk_xfer(NULL, pc_id, NULL, i * SECTOR_SIZE, start_sector + i, j - i, is_write);
+        i = j;
     }
-    uint64_t pmr[2] = { pc_id, is_write ? 1u : 0u };
-    int64_t brc = procd_call(FASTIX_SRV_PCACHE_DMA_BEGIN, 2, pmr);
-    if (brc != 0) {
-        return (int)brc;
-    }
-    seL4_SetCap(0, fastix_cptr_l1(FASTIX_CAP_PCACHE_XFER));
-    seL4_SetMR(0, start_sector);
-    seL4_SetMR(1, count);
-    seL4_SetMR(2, 0);
-    seL4_Word op = is_write ? BLK_OP_DMA_WRITE : BLK_OP_DMA_READ;
-    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(op, 0, 1, 3));
-    int64_t drc = (int64_t)seL4_GetMR(0);
-    int64_t erc = procd_call(FASTIX_SRV_PCACHE_DMA_END, 2, pmr);
-    return drc != 0 ? (int)drc : (int)erc;
+    return err;
 }
 
 static int d_readpage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, void *buf)
@@ -365,29 +406,38 @@ static int d_readpage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, void *
     if (D(v)->kind != DEV_VDA) {
         return -FASTIX_EINVAL;
     }
-    return blk_dma_page(v, page_idx, pc_id, false);
+    return blk_dma_page(v, page_idx, pc_id, false, (uint8_t)((1u << SECTS_PER_PAGE) - 1u));
 }
 
-static int d_writepage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf)
+static int d_writepage(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf,
+                       uint8_t sects)
 {
     (void)buf;
     if (D(v)->kind != DEV_VDA) {
         return -FASTIX_EINVAL;
     }
-    return blk_dma_page(v, page_idx, pc_id, true);
+    return blk_dma_page(v, page_idx, pc_id, true, sects);
 }
 
 static int d_sync(struct vnode *v)
 {
-    if (D(v)->kind != DEV_VDA) {
-        return 0;
+    return D(v)->kind == DEV_VDA ? blk_flush(NULL) : 0;
+}
+
+int devfs_blk_io(struct vnode *v, struct blk_io *io)
+{
+    if (v->ops != &devfs_ops || D(v)->kind != DEV_VDA) {
+        return -FASTIX_ENOTBLK;
     }
-    int err = ensure_drv(FASTIX_DRV_BLK);
+    int err = blk_refresh_size(v);
     if (err != 0) {
         return err;
     }
-    (void)seL4_Call(drv_cptr(FASTIX_DRV_BLK), seL4_MessageInfo_new(BLK_OP_FLUSH, 0, 0, 0));
-    return (int)(int64_t)seL4_GetMR(0);
+    *io = (struct blk_io){ .xfer = blk_xfer,
+                           .flush = blk_flush,
+                           .ctx = NULL,
+                           .sectors = (uint64_t)v->size / SECTOR_SIZE };
+    return 0;
 }
 
 static int64_t vda_read(struct vnode *v, uint64_t off, uint8_t *dst, size_t len)

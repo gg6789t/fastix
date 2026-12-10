@@ -60,8 +60,16 @@ struct vnode_ops {
     int (*readdir)(struct vnode *dir, uint64_t cookie, struct dir_entry *out);
     /* Optional unified page-cache backing ops (NULL for RAM-only or uncached vnodes). */
     int (*readpage)(struct vnode *v, uint64_t page_idx, uint32_t pc_id, void *buf);
-    int (*writepage)(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf);
+    /* sects: the page's changed 512-byte sectors (bit i = sector i); a disk writes only those. */
+    int (*writepage)(struct vnode *v, uint64_t page_idx, uint32_t pc_id, const void *buf,
+                     uint8_t sects);
     int (*sync)(struct vnode *v);
+    /* Optional: a shared mapping is about to write page_idx (resident and pinned). A disk
+     * filesystem allocates the page's blocks here; an error (-ENOSPC) becomes SIGBUS. */
+    int (*page_mkwrite)(struct vnode *v, uint64_t page_idx);
+    /* Optional, on a filesystem root: writes everything the filesystem keeps in memory
+     * (inodes, superblock) and its metadata to the device (sync, syncfs). */
+    int (*sync_fs)(struct vnode *root);
     int (*page_charge)(struct vnode *v, int64_t delta); /* +1 on alloc (-ENOSPC), -1 on free */
     void (*free)(struct vnode *v);                      /* last reference gone and no links left */
     void (*destroy)(struct vnode *root);                /* frees a whole unmounted filesystem */

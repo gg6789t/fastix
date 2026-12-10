@@ -67,14 +67,39 @@ static void touch_lru(struct pc_page *pg)
     list_push_back(&lru_list, &pg->lru_link);
 }
 
-void pcache_mark_dirty(struct pc_page *pg)
+/* Bits of the sectors overlapping [off, off + len) of a page. */
+static uint8_t sect_bits(size_t off, size_t len)
 {
-    if (pg->dirty || pg->v->ops->writepage == NULL) {
+    if (len == 0 || off >= FASTIX_PAGE_SIZE) {
+        return 0;
+    }
+    size_t end = off + len < FASTIX_PAGE_SIZE ? off + len : FASTIX_PAGE_SIZE;
+    unsigned first = (unsigned)(off / FASTIX_BLK_SECTOR_SIZE);
+    unsigned last = (unsigned)((end - 1u) / FASTIX_BLK_SECTOR_SIZE);
+    return (uint8_t)(((1u << (last + 1u)) - 1u) & ~((1u << first) - 1u));
+}
+
+static void mark_sects(struct pc_page *pg, uint8_t bits)
+{
+    if (bits == 0 || pg->v->ops->writepage == NULL) {
         return;
     }
-    pg->dirty = 1;
-    list_push_back(&dirty_list, &pg->dirty_link);
-    stats.dirty_pages++;
+    if (!pg->dirty) {
+        pg->dirty = 1;
+        list_push_back(&dirty_list, &pg->dirty_link);
+        stats.dirty_pages++;
+    }
+    pg->dirty_sects |= bits;
+}
+
+void pcache_mark_dirty(struct pc_page *pg)
+{
+    mark_sects(pg, sect_bits(0, FASTIX_PAGE_SIZE));
+}
+
+void pcache_mark_dirty_range(struct pc_page *pg, size_t off, size_t len)
+{
+    mark_sects(pg, sect_bits(off, len));
 }
 
 static void clear_dirty(struct pc_page *pg)
@@ -83,8 +108,28 @@ static void clear_dirty(struct pc_page *pg)
         return;
     }
     pg->dirty = 0;
+    pg->dirty_sects = 0;
     list_remove(&pg->dirty_link);
     stats.dirty_pages--;
+}
+
+void pcache_forget_range(struct pc_page *pg, size_t off, size_t len)
+{
+    size_t s = FASTIX_BLK_SECTOR_SIZE;
+    size_t first = (off + s - 1u) / s * s; /* whole sectors only */
+    size_t end = (off + len) / s * s;
+    if (!pg->dirty || end <= first) {
+        return;
+    }
+    pg->dirty_sects &= (uint8_t)~sect_bits(first, end - first);
+    if (pg->dirty_sects == 0) {
+        clear_dirty(pg);
+    }
+}
+
+struct pc_page *pcache_lookup(struct vnode *v, uint64_t index)
+{
+    return v->use_pcache ? radix_get(&v->pc_pages, index) : NULL;
 }
 
 /* Charges one new page of `v`: the shared RAM-only limit, then the filesystem's own quota. */
@@ -110,15 +155,16 @@ static int flush_one(struct pc_page *pg)
     }
     /* Mark clean and write-protect BEFORE writing: a change made while the page goes to
      * disk then faults, marks it dirty again and is saved next time instead of being lost. */
+    uint8_t sects = pg->dirty_sects;
     clear_dirty(pg);
     if (pg->v->mmap_id != 0 && backend.wrprotect != NULL) {
         backend.wrprotect(backend.ctx, pg->v->mmap_id, pg->index);
     }
     pg->pin++;
-    int err = pg->v->ops->writepage(pg->v, pg->index, pg->pc_id, pg->data);
+    int err = pg->v->ops->writepage(pg->v, pg->index, pg->pc_id, pg->data, sects);
     pg->pin--;
     if (err != 0) {
-        pcache_mark_dirty(pg);
+        mark_sects(pg, sects);
     }
     return err;
 }
@@ -318,11 +364,12 @@ int64_t pcache_write(struct vnode *v, uint64_t off, const void *buf, size_t len,
         size_t n = PAGE - in < len - done ? PAGE - in : (size_t)(len - done);
         bool full_page = (in == 0 && n == PAGE);
         struct pc_page *pg = NULL;
-        last_err = pcache_get_page(v, pos / PAGE, true, full_page, &pg);
+        last_err = pcache_get_page(v, pos / PAGE, false, full_page, &pg);
         if (last_err != 0) {
             break;
         }
         memcpy(pg->data + in, src + done, n);
+        pcache_mark_dirty_range(pg, in, n);
         done += n;
     }
     if (done == 0 && len > 0) {
@@ -373,26 +420,39 @@ void pcache_drop_vnode(struct vnode *v)
     radix_clear(&v->pc_pages);
 }
 
-int pcache_sync_range(struct vnode *v, uint64_t start_page, uint64_t end_page)
+/* Writes back the dirty pages of `v` in [start_page, end_page); returns the first error. */
+static int writeback_range(struct vnode *v, uint64_t start_page, uint64_t end_page)
 {
     int first_err = 0;
-    if (v->use_pcache && v->ops->writepage != NULL) {
-        uint64_t cur = start_page, idx = 0;
-        struct pc_page *pg;
-        while (cur < end_page && (pg = radix_next(&v->pc_pages, cur, &idx)) != NULL) {
-            if (idx >= end_page) {
-                break;
-            }
-            int err = flush_one(pg);
-            if (err != 0 && first_err == 0) {
-                first_err = err;
-            }
-            if (idx == UINT64_MAX) {
-                break;
-            }
-            cur = idx + 1u;
-        }
+    if (!v->use_pcache || v->ops->writepage == NULL) {
+        return 0;
     }
+    uint64_t cur = start_page, idx = 0;
+    struct pc_page *pg;
+    while (cur < end_page && (pg = radix_next(&v->pc_pages, cur, &idx)) != NULL) {
+        if (idx >= end_page) {
+            break;
+        }
+        int err = flush_one(pg);
+        if (err != 0 && first_err == 0) {
+            first_err = err;
+        }
+        if (idx == UINT64_MAX) {
+            break;
+        }
+        cur = idx + 1u;
+    }
+    return first_err;
+}
+
+int pcache_writeback(struct vnode *v)
+{
+    return writeback_range(v, 0, UINT64_MAX);
+}
+
+int pcache_sync_range(struct vnode *v, uint64_t start_page, uint64_t end_page)
+{
+    int first_err = writeback_range(v, start_page, end_page);
     if (v->ops->sync != NULL) {
         int serr = v->ops->sync(v);
         if (serr != 0 && first_err == 0) {

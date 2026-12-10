@@ -7,11 +7,15 @@
 
 #include <libos/compiler.h>
 
+#include "blkio.h"
 #include "vnode.h"
 
 void devfs_module_init(void);
 
 /* Creates a new devfs instance; *root gets 1 reference (pass to vfs_mount_typed). */
 LIBOS_MUST_CHECK int devfs_new(const struct cred *cr, struct vnode **root);
+
+/* Fills *io for block device vnode `v` (direct page-cache DMA). -ENOTBLK if `v` is no disk. */
+LIBOS_MUST_CHECK int devfs_blk_io(struct vnode *v, struct blk_io *io);
 
 #endif /* VFSD_DEVFS_H */

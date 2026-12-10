@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Boot a Fastix image headless in QEMU and check its test markers.
 
-Exit status 0 only if: at least one "[FASTIX-TEST PASS]", no "[FASTIX-TEST FAIL]",
+A boot passes only if: at least one "[FASTIX-TEST PASS]", no "[FASTIX-TEST FAIL]",
 "[FASTIX-SUITE DONE rc=0]" was printed, and QEMU then exited by itself with status 0.
 
-Usage: tests/run_qemu_tests.py [--build DIR] [--disk FILE] [--timeout SECONDS] [--log FILE] [--quiet]
+The main boot gets a blank scratch disk. Then, unless --disk or --no-ext2 is given, each
+ext2 block size gets a fresh image from tools/ext2img.py and two boots (vmtest sees the ext2
+disk and runs only its ext2 tests); after each boot the image must pass `ext2img.py check
+--expect-clean` and hold exactly the bytes the boot wrote.
+
+Usage: tests/run_qemu_tests.py [--build DIR] [--disk FILE] [--no-ext2] [--timeout SECONDS]
+                               [--log FILE] [--quiet]
 """
 import argparse
 import json
@@ -15,6 +21,10 @@ import subprocess
 import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "tools"))
+import ext2img  # noqa: E402  (tools/ext2img.py)
 
 PASS_RE = re.compile(r"\[FASTIX-TEST PASS\] ([^\s:]+)")
 FAIL_RE = re.compile(r"\[FASTIX-TEST FAIL\] ([^\s:]+)")
@@ -108,19 +118,15 @@ def run(cmd, timeout_s, stall_s, quiet):
     return lines, exit_code, why_stopped, done_after, fatal
 
 
-def main():
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--build", default=os.path.join(repo, "build"), help="build directory")
-    ap.add_argument("--disk", help="attach this raw disk image as virtio-blk")
-    ap.add_argument("--timeout", type=float, default=60.0, help="seconds before giving up")
-    ap.add_argument("--stall", type=float, default=90.0,
-                    help="seconds without any output before treating a test as hung")
-    ap.add_argument("--log", help="also write the serial log to this file")
-    ap.add_argument("--quiet", action="store_true", help="do not echo serial output")
-    args = ap.parse_args()
+EXT2_BLOCK_SIZES = (1024, 4096)
+EXT2_IMAGE_BYTES = 32 * 1024 * 1024
+BIG_SIZE, BIG_SEED = 3 * 1024 * 1024 + 123, 41  # tests/vm/test_ext2.c
+MM_SIZE, MM_SEED = 3 * 4096, 13
 
-    cmd, temp_disk = qemu_command(args.build, args.disk)
+
+def boot(name, build, disk, args):
+    """One QEMU boot; returns (passed test names, problems)."""
+    cmd, temp_disk = qemu_command(build, disk)
     try:
         lines, exit_code, why_stopped, done_after, fatal = run(cmd, args.timeout,
                                                                args.stall, args.quiet)
@@ -128,13 +134,11 @@ def main():
         if temp_disk is not None and os.path.exists(temp_disk):
             os.unlink(temp_disk)
     if args.log:
-        with open(args.log, "w") as f:
-            f.write("\n".join(lines) + "\n")
-
+        with open(args.log, "a") as f:
+            f.write(f"=== boot: {name} ===\n" + "\n".join(lines) + "\n")
     passed = [m.group(1) for line in lines for m in [PASS_RE.search(line)] if m]
     failed = [m.group(1) for line in lines for m in [FAIL_RE.search(line)] if m]
     done = [int(m.group(1)) for line in lines for m in [DONE_RE.search(line)] if m]
-
     problems = []
     if fatal:
         problems.append("seL4 reported a fatal error: " + fatal.strip())
@@ -155,13 +159,88 @@ def main():
         problems.append("QEMU did not exit by itself (semihosting exit not reached)")
     elif exit_code != 0:
         problems.append(f"QEMU exited with status {exit_code}")
+    print(f"boot {name}: {len(passed)} passed, {len(failed)} failed" +
+          (f", DONE after {done_after:.3f}s" if done_after is not None else ""))
+    return passed, [f"{name}: {p}" for p in problems]
+
+
+def ext2_host_check(path, second):
+    """Checks the disk after a boot on the host; returns a list of problems."""
+    with open(path, "rb") as f:
+        img = ext2img.Image(f.read())
+    problems = ext2img.Checker(img).run(expect_clean=True)
+
+    def content(p):
+        try:
+            return img.read(img.lookup(p))
+        except (FileNotFoundError, ValueError):
+            return None
+
+    small = b"boot one\nboot two\n" if second else b"boot one\n"
+    if content("/w/small") != small:
+        problems.append(f"/w/small is {content('/w/small')!r}, expected {small!r}")
+    if content("/w/mm") != ext2img.pattern(MM_SEED, MM_SIZE):
+        problems.append("/w/mm does not hold the bytes written through MAP_SHARED")
+    piped = content("/w/piped")
+    want = b"through a pipe into a mapped hole\n"
+    if piped is None or piped[1000:1000 + len(want)] != want:
+        problems.append("/w/piped lacks the bytes procd wrote into the mapping")
+    if content("/w/child") != b"from the child\n":
+        problems.append("/w/child lacks the bytes of a child that exited without close")
+    big = content("/w/big")
+    if second and big is not None:
+        problems.append("/w/big still exists after boot 2 deleted it")
+    if not second and big != ext2img.pattern(BIG_SEED, BIG_SIZE):
+        problems.append("/w/big does not hold the pattern boot 1 wrote")
+    return problems
+
+
+def ext2_boots(build, args):
+    """Two boots per block size on a fresh ext2 image; returns (passed, problems)."""
+    passed, problems = [], []
+    for bs in EXT2_BLOCK_SIZES:
+        fd, path = tempfile.mkstemp(prefix=f"fastix-ext2-{bs}-", suffix=".img")
+        os.close(fd)
+        try:
+            raw = ext2img.Builder(EXT2_IMAGE_BYTES, bs, 256).build(populate=True)
+            with open(path, "wb") as f:
+                f.write(raw)
+            for second in (False, True):
+                name = f"ext2-{bs}-{'second' if second else 'first'}"
+                p, probs = boot(name, build, path, args)
+                passed += p
+                problems += probs
+                if probs:
+                    break
+                problems += [f"{name}: host check: {x}" for x in ext2_host_check(path, second)]
+        finally:
+            os.unlink(path)
+    return passed, problems
+
+
+def main():
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--build", default=os.path.join(repo, "build"), help="build directory")
+    ap.add_argument("--disk", help="attach this raw disk image as virtio-blk (one boot only)")
+    ap.add_argument("--no-ext2", action="store_true", help="skip the ext2 two-boot runs")
+    ap.add_argument("--timeout", type=float, default=60.0, help="seconds before giving up")
+    ap.add_argument("--stall", type=float, default=90.0,
+                    help="seconds without any output before treating a test as hung")
+    ap.add_argument("--log", help="also write the serial log to this file")
+    ap.add_argument("--quiet", action="store_true", help="do not echo serial output")
+    args = ap.parse_args()
+    if args.log:
+        open(args.log, "w").close()
+
+    passed, problems = boot("main", args.build, args.disk, args)
+    if args.disk is None and not args.no_ext2:
+        p, probs = ext2_boots(args.build, args)
+        passed += p
+        problems += probs
 
     print("---")
     print(f"tests passed: {len(passed)} ({', '.join(passed) or '-'})")
-    print(f"tests failed: {len(failed)}")
-    if done_after is not None:
-        print(f"host time to DONE marker: {done_after:.3f}s (QEMU TCG, includes QEMU startup)")
-    print(f"QEMU exit status: {exit_code}")
     if problems:
         print("RESULT: FAIL - " + "; ".join(problems))
         return 1

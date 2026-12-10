@@ -151,15 +151,21 @@ static int tv_readpage(struct vnode *v, uint64_t idx, uint32_t pc_id, void *buf)
     return 0;
 }
 
-static int tv_writepage(struct vnode *v, uint64_t idx, uint32_t pc_id, const void *buf)
+static int tv_writepage(struct vnode *v, uint64_t idx, uint32_t pc_id, const void *buf,
+                        uint8_t sects)
 {
     (void)pc_id;
     struct test_vnode *tv = (struct test_vnode *)(void *)v;
     if (fail_write) {
         return -FASTIX_EIO;
     }
-    CHECK(idx < DISK_PAGES);
-    memcpy(tv->disk + idx * PAGE, buf, PAGE);
+    CHECK(idx < DISK_PAGES && sects != 0);
+    for (unsigned s = 0; s < PCACHE_SECTS; s++) { /* like a disk: only the changed sectors */
+        size_t off = s * FASTIX_BLK_SECTOR_SIZE;
+        if (sects & (1u << s)) {
+            memcpy(tv->disk + idx * PAGE + off, (const uint8_t *)buf + off, FASTIX_BLK_SECTOR_SIZE);
+        }
+    }
     if (race_write) { /* a write fault arriving while the page is on its way to disk */
         race_write = false;
         struct pc_page *pg = NULL;

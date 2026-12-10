@@ -37,6 +37,15 @@ host_test(test_cpio "${ROOT}/libs/libos/cpio/cpio.c" "${ROOT}/servers/vfsd/cpiof
           "${ROOT}/libs/libos/alloc/slab.c" "${ROOT}/libs/libos/ds/radix.c")
 host_test(test_pcache "${ROOT}/servers/vfsd/pcache.c" "${ROOT}/libs/libos/alloc/slab.c"
           "${ROOT}/libs/libos/ds/radix.c")
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+host_test(test_ext2 ext2_disk.c host_pcache.c "${ROOT}/servers/vfsd/pcache.c"
+          "${ROOT}/servers/vfsd/vnode.c" "${ROOT}/servers/vfsd/ext2_alloc.c"
+          "${ROOT}/servers/vfsd/ext2_dir.c" "${ROOT}/servers/vfsd/ext2_file.c"
+          "${ROOT}/servers/vfsd/ext2_inode.c" "${ROOT}/servers/vfsd/ext2_super.c"
+          "${ROOT}/libs/libos/alloc/slab.c" "${ROOT}/libs/libos/ds/radix.c")
+target_compile_definitions(test_ext2 PRIVATE FASTIX_PYTHON="${Python3_EXECUTABLE}"
+    FASTIX_EXT2IMG="${ROOT}/tools/ext2img.py" FASTIX_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(test_ext2 PROPERTIES TIMEOUT 600)
 host_test(test_dtb "${ROOT}/libs/libdriver/dtb.c")
 target_include_directories(test_dtb PRIVATE "${ROOT}/libs/libdriver/include")
 target_compile_definitions(test_dtb PRIVATE

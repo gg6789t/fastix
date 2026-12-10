@@ -146,7 +146,7 @@ endfunction()
 fastix_test_program(vmtest tests/vm/vmtest.c tests/vm/test_proc.c tests/vm/test_sig.c
                     tests/vm/test_wait.c tests/vm/test_thread.c tests/vm/test_pipe.c tests/vm/test_dev.c
                     tests/vm/test_vfs.c tests/vm/test_vfs2.c tests/vm/test_fs4d.c
-                    tests/vm/test_pcache.c tests/vm/vfsutil.c)
+                    tests/vm/test_pcache.c tests/vm/test_ext2.c tests/vm/vfsutil.c)
 target_link_options(vmtest PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 fastix_test_program(hello_static tests/vm/hello.c)
 target_link_options(hello_static PRIVATE ${TEST_LINK_FLAGS} -static
@@ -208,6 +208,11 @@ add_executable(vfsd
     servers/vfsd/client.c
     servers/vfsd/cpiofs.c
     servers/vfsd/devfs.c
+    servers/vfsd/ext2_alloc.c
+    servers/vfsd/ext2_dir.c
+    servers/vfsd/ext2_file.c
+    servers/vfsd/ext2_inode.c
+    servers/vfsd/ext2_super.c
     servers/vfsd/fs_file.c
     servers/vfsd/fs_path.c
     servers/vfsd/main.c

@@ -188,6 +188,12 @@ int64_t v_mount(const char *target, const char *fstype)
                        put(OFF_DATA, fstype), 0, 0);
 }
 
+int64_t v_mount_dev(const char *source, const char *target, const char *fstype)
+{
+    return fastix_vfs5(FASTIX_SYS_mount, put(OFF_P2, source), put(OFF_P1, target),
+                       put(OFF_DATA, fstype), 0, 0);
+}
+
 int64_t v_mount_tmpfs(const char *target)
 {
     return v_mount(target, "tmpfs");

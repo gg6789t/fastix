@@ -400,11 +400,8 @@ static void t_spawn(const char *name, uint64_t image)
     report(name, pid > 0 && sys_wait(pid, &status) == pid && status == FASTIX_W_EXITED(HELLO_OK));
 }
 
-_Noreturn void prog_main(uint64_t *sp)
+static void run_main_suite(void)
 {
-    (void)sp;
-    fastix_sys_init();
-    kprint_str("vmtest: started as PID 1\n");
     t_ipc_100k();
     t_vdso();
     t_mmap_500();
@@ -427,6 +424,18 @@ _Noreturn void prog_main(uint64_t *sp)
     run_vfs_tests();
     run_fs4d_tests();
     run_pcache_tests();
+}
+
+_Noreturn void prog_main(uint64_t *sp)
+{
+    (void)sp;
+    fastix_sys_init();
+    kprint_str("vmtest: started as PID 1\n");
+    if (ext2_disk_attached()) {
+        run_ext2_tests(); /* the raw-disk tests would destroy the filesystem */
+    } else {
+        run_main_suite();
+    }
     kprint_str("vmtest: failures=");
     kprint_u64((uint64_t)failures);
     kprint_str("\n");

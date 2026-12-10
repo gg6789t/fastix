@@ -12,6 +12,7 @@
 #include "client.h"
 #include "cpiofs.h"
 #include "devfs.h"
+#include "ext2.h"
 #include "fsops.h"
 #include "pcache.h"
 #include "procfs.h"
@@ -165,7 +166,7 @@ static int64_t test_stats(void)
     struct tmpfs_stats ts = tmpfs_stats();
     seL4_SetMR(1, client_count());
     seL4_SetMR(2, ofd_count());
-    seL4_SetMR(3, ts.nodes);
+    seL4_SetMR(3, ts.nodes + ext2_live_nodes());
     seL4_SetMR(4, ts.pages);
     seL4_SetMR(5, procfs_live_nodes());
     return 0;
@@ -300,6 +301,7 @@ static int setup(void)
     heap_end = heap_next + HEAP_BYTES;
     init_pcache();
     tmpfs_module_init();
+    ext2_module_init();
     devfs_module_init();
     procfs_module_init();
     struct cred root_cred = { 0, 0 };

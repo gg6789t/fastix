@@ -2,9 +2,10 @@
 
 The VFS server (AGENTS.md 6.3 C, IPC rank 30). It owns every process's FD numbers and open
 file descriptions, the mount table, the path walker, the unified page cache (`pcache.c`), the root
-`tmpfs` (populated from `initramfs.cpio`), `devfs` (`/dev`), and `procfs` (`/proc`). Design
-decisions: `docs/adr/0003-vfsd-core.md`, `docs/adr/0004-initramfs-and-exec.md`,
-`docs/adr/0005-page-cache-and-blk-dma.md`.
+`tmpfs` (populated from `initramfs.cpio`), `devfs` (`/dev`), `procfs` (`/proc`), and the `ext2`
+disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
+`docs/adr/0004-initramfs-and-exec.md`, `docs/adr/0005-page-cache-and-blk-dma.md`,
+`docs/adr/0006-ext2.md`.
 
 - **How it runs:** `procd` starts it as a system process (PID 2) with `initramfs.cpio` mapped
   read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 128 MB page-cache window at
@@ -16,8 +17,8 @@ decisions: `docs/adr/0003-vfsd-core.md`, `docs/adr/0004-initramfs-and-exec.md`,
   `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`), `fsync`, `fdatasync`, `sync`,
   `syncfs`, `fstat`, `newfstatat`, `getdents64`, `ftruncate`, `truncate`, `fchmod`, `fchmodat`,
   `faccessat`, `mkdirat`, `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2`
-  (`RENAME_NOREPLACE`), `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`;
-  root only). `read`/`write` on a pipe or eventfd answer `-FASTIX_ESTALEFD` with `MR1` = owner, and
+  (`RENAME_NOREPLACE`), `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`,
+  `ext2` from a block device such as `/dev/vda`; root only). `read`/`write` on a pipe or eventfd answer `-FASTIX_ESTALEFD` with `MR1` = owner, and
   the caller retries at `procd`.
 - **From procd:** work items `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`, `MMAP_OPEN`,
   `MMAP_CLOSE`, `MMAP_FAULT`, and `MSYNC`, pulled with `FASTIX_SRV_VFS_WORK` when `procd` signals.
@@ -31,11 +32,16 @@ decisions: `docs/adr/0003-vfsd-core.md`, `docs/adr/0004-initramfs-and-exec.md`,
   `fs_exec_load`, `fsync`/`sync`, and `MMAP_*`/`MSYNC` handlers), `namei.c` (path walk), `vnode.c`
   (references, transient vnodes, permissions, mounts), `tmpfs.c` (in-memory filesystem on `pcache`),
   `cpiofs.c` (`newc` CPIO initramfs unpacker), `devfs.c` (`/dev` char/block devices + ChaCha20
-  `/dev/urandom` + direct-DMA `/dev/vda`), `procfs.c` (`/proc`).
+  `/dev/urandom` + direct-DMA `/dev/vda`), `procfs.c` (`/proc`), `blkio.h` (sector moves for disk filesystems),
+  `ext2.h`/`ext2_fmt.h` + `ext2_super.c` (mount, sync, unmount, metadata blocks), `ext2_alloc.c`
+  (bitmaps), `ext2_inode.c` (inodes, block maps, freeing), `ext2_file.c` (file data, symlinks),
+  `ext2_dir.c` (directories).
 - **Data structures:** client table (one per process slot, 1024 FDs each), slab-allocated OFDs,
   vnodes, and `pc_page`s, per-vnode 16-way radix trees, global LRU + dirty lists, `mmap_tab` hash
   table (`mmap_id -> vnode`), transient dynamic vnodes in `procfs`.
 - **Locks / rank:** single-threaded, no locks; IPC rank 30 (calls only Ranks 20 and 10 downward).
 - **Tests:** `tests/vm/test_vfs.c`, `tests/vm/test_vfs2.c`, `tests/vm/test_fs4d.c`,
   `tests/vm/test_pcache.c` (QEMU), `tests/host/test_namei.c` (200 seeds vs host FS),
-  `tests/host/test_cpio.c` (200-seed fuzz), and `tests/host/test_pcache.c` (200-seed model test).
+  `tests/host/test_cpio.c` (200-seed fuzz), `tests/host/test_pcache.c` (200-seed model test),
+  `tests/host/test_ext2.c` (120-seed model test on RAM disks + 200 damaged images), and
+  `tests/vm/test_ext2.c` (two QEMU boots on one ext2 disk, checked on the host).

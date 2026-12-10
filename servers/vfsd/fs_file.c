@@ -272,9 +272,22 @@ int64_t fs_fsync(struct client *c, const uint64_t a[6])
     return pcache_sync_vnode(o->v);
 }
 
+/* Lets a disk filesystem put what it keeps in memory into the cache and flush its metadata. */
+static int sync_fs_of(const struct mount *m)
+{
+    struct vnode *root = m->root;
+    return root->ops->sync_fs != NULL ? root->ops->sync_fs(root) : 0;
+}
+
 int64_t fs_sync(void)
 {
-    return pcache_sync_mount(NULL);
+    int first = pcache_sync_mount(NULL);
+    for (uint32_t i = 0; i < VFS_MAX_MOUNTS; i++) {
+        const struct mount *m = vfs_mount_at(i);
+        int err = m != NULL ? sync_fs_of(m) : 0;
+        first = first != 0 ? first : err;
+    }
+    return first;
 }
 
 int64_t fs_syncfs(struct client *c, const uint64_t a[6])
@@ -286,7 +299,9 @@ int64_t fs_syncfs(struct client *c, const uint64_t a[6])
     if (o->owner != FASTIX_OWNER_VFSD || o->v->mnt == NULL) {
         return -FASTIX_EINVAL;
     }
-    return pcache_sync_mount(o->v->mnt);
+    int err = pcache_sync_mount(o->v->mnt);
+    int serr = sync_fs_of(o->v->mnt);
+    return err != 0 ? err : serr;
 }
 
 /* ---- file-backed mmap / msync work items (procd -> vfsd) ---- */
@@ -361,11 +376,17 @@ int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags
     bool is_write = (fault_flags & 1u) != 0;
     bool is_shared = (fault_flags & 2u) != 0;
     struct pc_page *pg = NULL;
-    int err = pcache_get_page(v, page_idx, is_write && is_shared, false, &pg);
+    int err = pcache_get_page(v, page_idx, false, false, &pg);
+    if (err == 0 && is_write && is_shared && v->ops->page_mkwrite != NULL) {
+        pcache_pin(pg);
+        err = v->ops->page_mkwrite(v, page_idx); /* disk blocks first, else SIGBUS */
+        pcache_unpin(pg);
+    }
     if (err != 0) {
         return err;
     }
     if (is_write && is_shared) {
+        pcache_mark_dirty(pg);
         vfs_now(&v->ctime);
         v->mtime = v->ctime;
     }
