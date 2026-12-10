@@ -770,7 +770,7 @@ Speed techniques worth applying via small upstreamable patches or replacements: 
 To prove beyond doubt that Fastix runs real-world arbitrary C programs:
 1. **Tier A (Phase 6/7):** `lua`, `sqlite3`, `zlib`, `coremark`, `dhrystone`.
 2. **Tier B (Phase 8/9):** `gmake` / `bmake`, `dropbear` (SSH server + client over PTYs + TCP!), `curl` (or `mbedtls`), `mksh`, `vim`/`nano`, `git`.
-3. **Tier C (Self-Hosting Milestone — Phase 9):** Port **TinyCC (`tcc`)** first (fast native C compiler inside Fastix in < 300 KB), which compiles C programs directly inside Fastix (Phase 9 proof: rebuild `dash`, `onetrue-awk`, and Fastix `init` from source inside Fastix). A native **Clang/LLVM** or **GCC** is a post-v1.0 stretch goal: it needs C++ runtime support (`libc++`/`libstdc++`, exceptions, unwinding), several GB of RAM for its own build, and dynamic loading at scale. It is NOT an exit criterion for any phase.
+3. **Tier C (Self-Hosting Milestone — Phase 9):** Port **TinyCC (`tcc`)** first (fast native C compiler inside Fastix in < 300 KB), which compiles C programs directly inside Fastix (Phase 9 proof: rebuild `dash`, `onetrue-awk`, and Fastix `init` from source inside Fastix). A native **Clang/LLVM** is planned as the optional post-v1.0 **Phase 11** (Section 12): it needs C++ runtime support (`libc++`, exceptions, unwinding), several GB of RAM for its own build, and dynamic loading at scale. It is NOT an exit criterion for v1.0. GCC is not planned (GPL, and Clang covers the need).
 
 ---
 
@@ -852,7 +852,7 @@ Every optimization MUST be backed by before/after numbers from automated benchma
 
 ---
 
-## 12. Phased Implementation Roadmap (Phase 0 → Phase 10)
+## 12. Phased Implementation Roadmap (Phase 0 → Phase 10, optional Phase 11)
 
 No phase may be declared complete until **ALL** its exit criteria pass and are verified with concrete test evidence.
 
@@ -988,6 +988,36 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
 - **Exit Criteria:**
   - All Section 1.4 size and latency targets met (or deviations documented with measured evidence and ADRs).
   - 24-hour continuous fuzzing + stress soak test passes with 0 server crashes and 0 capability/memory leaks.
+
+### Phase 11 (Post-v1.0, Optional): Native Clang/LLVM Toolchain
+- **Objectives:** Run the full LLVM toolchain (`clang`, `clang++`, `ld.lld`, `llvm-ar`) inside Fastix as an optional port, so Fastix can build real C and C++ software, and finally Fastix itself, without a host machine.
+- **Prerequisites (must all be done first):** Phases 5–10, in particular the musl port and `fastix-cc` (5), `ext4` with a multi-GB disk image (8), shared libraries and `dlopen` (8), SMP and Dropbear SSH (9), and the `tcc` self-hosting proof (9).
+- **Rules for this phase:**
+  - Clang is a port in `userland/ports/llvm/`, NEVER part of the base image, so the Section 1.4 budgets do not change. Base servers and base userland stay C-only (Section 1.5).
+  - LLVM is pinned to one release in `third_party/llvm-project/` and never edited in place; Fastix changes are small numbered patches in `userland/ports/llvm/patches/`, each upstreamable or justified.
+  - Fixes for Fastix OS or libc bugs found by LLVM go into the OS/libc, never into LLVM patches.
+  - License: LLVM is Apache-2.0 with LLVM exception (permissive), so it may ship as an optional package.
+- **Steps:**
+  - **11A Real `fastix` target in LLVM:** Fastix gets its own target triple, `aarch64-unknown-fastix` (later `x86_64-unknown-fastix`). Fastix never pretends to be Linux: programs must not see `__linux__`, because they would then call Linux-only APIs that Fastix does not have. Write the design in an ADR first, then add:
+    - `llvm::Triple`: a `Fastix` OS type, parsed from and printed as `fastix`.
+    - Clang target info (`clang/lib/Basic/Targets/OSTargets.h`): predefines `__fastix__`, `__unix__`, and `__ELF__`, and NOT `__linux__`; 64-bit `long`, `off_t`, and `time_t` as in Section 7.3.
+    - Clang driver toolchain (`clang/lib/Driver/ToolChains/Fastix.{h,cpp}`): sysroot layout (`/usr/include`, `/usr/lib`), `crt1.o`/`Scrt1.o`/`crti.o`/`crtn.o`, dynamic linker = `FASTIX_LDSO_PATH`, PIE by default, `compiler-rt` + `libunwind` + `libc++` as the default runtimes, `ld.lld` as the default linker.
+    - CMake support: a `Platform/Fastix.cmake` file so LLVM's runtimes and ports can use `CMAKE_SYSTEM_NAME=Fastix`.
+    - GNU `config.sub` support for `*-fastix`, so autoconf-based ports (`curl`, `make`, ...) recognize the triple.
+    - Tests: LLVM's own `Triple` unit tests and Clang driver/preprocessor tests extended for `fastix`; `clang --target=aarch64-unknown-fastix -dM -E -` shows `__fastix__` and no `__linux__`.
+    - `fastix-cc` switches from the Phase 5 flags to `--target=aarch64-unknown-fastix` on a host Clang built with these patches, so host-built and Fastix-built programs use exactly the same target.
+    - The patches are written to be accepted upstream (other OSes such as Fuchsia and Haiku have their own LLVM targets) and are offered to LLVM and GNU `config`; until accepted they live in `userland/ports/llvm/patches/`.
+  - **11B C++ runtime:** build LLVM's `compiler-rt` builtins, `libunwind`, `libc++abi`, and `libc++` against Fastix musl with `fastix-cc`. Run the libc++/libc++abi test suites from the host with LLVM's `lit`, executing each test inside Fastix over SSH (Dropbear, Phase 9). Make C++ exceptions unwind correctly, including through Fastix signal frames (teach `libunwind` the Fastix VDSO `__fastix_sigreturn` frame layout from `signal_abi.h`).
+  - **11C Cross-build LLVM:** on the host, build a static, stripped, release `clang` + `ld.lld` + `llvm-ar`/`llvm-nm`/`llvm-objcopy` for Fastix with a CMake toolchain file that uses `fastix-cc`. Check every OS assumption in LLVM's `lib/Support/Unix` (memory mapping, threads, signals, `posix_spawn`, `/proc/self/exe`, `sysconf`, `getrlimit`) against Fastix and fix gaps in the OS/libc.
+  - **11D Run Clang inside Fastix:** install the toolchain into the `ext4` image under `/usr/local/llvm`. Compile and run C and C++ programs natively; rebuild the Phase 5–9 ports (`lua`, `sqlite3`, `zlib`, `dash`, `toybox`, `onetrue-awk`, `init`) with native Clang and compare their test results with host-built copies (differential rule, Section 8.4).
+  - **11E Fastix builds Fastix:** port `cmake`, `ninja`, and `python3` (needed by the seL4 build), then rebuild the full Fastix boot image inside Fastix and boot it in QEMU.
+  - **11F Stretch goal:** native Clang rebuilds LLVM itself inside Fastix (stage 2), with output matching the cross-built stage 1 (same tests pass).
+- **Exit Criteria:**
+  - ADR `docs/adr/NNNN-llvm-fastix-target.md` records the `fastix` target design; LLVM's `Triple` and Clang driver tests for `fastix` pass, and `-dM -E` shows `__fastix__` and no `__linux__`.
+  - libc++ and libc++abi test suites: >= 95% pass (failures listed with causes); C++ exceptions thrown and caught across 10,000 iterations, including from inside a signal handler, with 0 leaks.
+  - Inside Fastix, native Clang compiles and links `hello.c` and `hello.cpp` (static and dynamic), and the rebuilt ports pass the same tests as their host-built copies.
+  - The Fastix image rebuilt inside Fastix boots in QEMU and passes `tools/check.sh` test suites (host-tool steps excepted).
+  - Measured and recorded in `PROGRESS.md`: Clang install size, peak RAM while compiling `sqlite3.c`, and compile time vs the host (state QEMU TCG / HVF / hardware).
 
 ---
 
