@@ -194,6 +194,8 @@ fastix/
 │   ├── toybox/                     # Upstream toybox (0BSD), pinned commit
 │   ├── dash/                       # Upstream dash (BSD), pinned release
 │   ├── onetrue-awk/                # Upstream "The One True Awk" (BWK awk), pinned commit
+│   ├── sddf/                       # seL4 Device Driver Framework (sDDF) drivers + queue design, pinned
+│   ├── netbsd-src/                 # NetBSD driver sources for the base-image rump driver hosts (Phase 12), pinned
 │   └── tests/                      # libc-test, OPTS subset, pjdfstest (pinned commits)
 ├── include/
 │   └── fastix/                     # SINGLE SOURCE OF TRUTH for all shared ABIs & constants
@@ -770,7 +772,7 @@ Speed techniques worth applying via small upstreamable patches or replacements: 
 To prove beyond doubt that Fastix runs real-world arbitrary C programs:
 1. **Tier A (Phase 6/7):** `lua`, `sqlite3`, `zlib`, `coremark`, `dhrystone`.
 2. **Tier B (Phase 8/9):** `gmake` / `bmake`, `dropbear` (SSH server + client over PTYs + TCP!), `curl` (or `mbedtls`), `mksh`, `vim`/`nano`, `git`.
-3. **Tier C (Self-Hosting Milestone — Phase 9):** Port **TinyCC (`tcc`)** first (fast native C compiler inside Fastix in < 300 KB), which compiles C programs directly inside Fastix (Phase 9 proof: rebuild `dash`, `onetrue-awk`, and Fastix `init` from source inside Fastix). A native **Clang/LLVM** is planned as the optional post-v1.0 **Phase 11** (Section 12): it needs C++ runtime support (`libc++`, exceptions, unwinding), several GB of RAM for its own build, and dynamic loading at scale. It is NOT an exit criterion for v1.0. GCC is not planned (GPL, and Clang covers the need).
+3. **Tier C (Self-Hosting Milestone — Phase 9):** Port **TinyCC (`tcc`)** first (fast native C compiler inside Fastix in < 300 KB), which compiles C programs directly inside Fastix (Phase 9 proof: rebuild `dash`, `onetrue-awk`, and Fastix `init` from source inside Fastix). A native **Clang/LLVM** is planned as the post-v1.0 **Phase 11** (Section 12): it needs C++ runtime support (`libc++`, exceptions, unwinding), several GB of RAM for its own build, and dynamic loading at scale. It is NOT an exit criterion for v1.0. GCC is not planned (GPL, and Clang covers the need).
 
 ---
 
@@ -852,7 +854,7 @@ Every optimization MUST be backed by before/after numbers from automated benchma
 
 ---
 
-## 12. Phased Implementation Roadmap (Phase 0 → Phase 10, optional Phase 11)
+## 12. Phased Implementation Roadmap (Phase 0 → Phase 12; v1.0 is tagged at the end of Phase 10)
 
 No phase may be declared complete until **ALL** its exit criteria pass and are verified with concrete test evidence.
 
@@ -984,19 +986,19 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
 - **Deliverables:**
   - Full `bench/micro` and `bench/macro` profiling pass; optimize top bottlenecks (fastpath verification, superpages, cache-line layout, LTO, lock contention).
   - Security & hardening audit: syscall fuzzer (1000+ seeds), `copy_from_user`/`copy_to_user` bounds audit, W^X audit, capability least-privilege audit, uninitialized padding zeroing audit (no kernel/server stack leaks to userland), ASLR enablement.
-  - Reproducible release artifacts + hardware bring-up guide (Raspberry Pi 4/5).
+  - Reproducible release artifacts + hardware bring-up guide (Raspberry Pi 4/5). Before writing a new board driver, check `util_libs` (`libplatsupport/src/plat/bcm2711`) and sDDF for a BSD-licensed one to reuse.
 - **Exit Criteria:**
   - All Section 1.4 size and latency targets met (or deviations documented with measured evidence and ADRs).
   - 24-hour continuous fuzzing + stress soak test passes with 0 server crashes and 0 capability/memory leaks.
 
-### Phase 11 (Post-v1.0, Optional): Native Clang/LLVM Toolchain
-- **Objectives:** Run the full LLVM toolchain (`clang`, `clang++`, `ld.lld`, `llvm-ar`) inside Fastix as an optional port, so Fastix can build real C and C++ software, and finally Fastix itself, without a host machine.
+### Phase 11 (Post-v1.0): Native Clang/LLVM Toolchain
+- **Objectives:** Run the full LLVM toolchain (`clang`, `clang++`, `ld.lld`, `llvm-ar`) inside Fastix as a port in `userland/ports/llvm/` (installed separately, not in the base image), so Fastix can build real C and C++ software, and finally Fastix itself, without a host machine.
 - **Prerequisites (must all be done first):** Phases 5–10, in particular the musl port and `fastix-cc` (5), `ext4` with a multi-GB disk image (8), shared libraries and `dlopen` (8), SMP and Dropbear SSH (9), and the `tcc` self-hosting proof (9).
 - **Rules for this phase:**
   - Clang is a port in `userland/ports/llvm/`, NEVER part of the base image, so the Section 1.4 budgets do not change. Base servers and base userland stay C-only (Section 1.5).
   - LLVM is pinned to one release in `third_party/llvm-project/` and never edited in place; Fastix changes are small numbered patches in `userland/ports/llvm/patches/`, each upstreamable or justified.
   - Fixes for Fastix OS or libc bugs found by LLVM go into the OS/libc, never into LLVM patches.
-  - License: LLVM is Apache-2.0 with LLVM exception (permissive), so it may ship as an optional package.
+  - License: LLVM is Apache-2.0 with LLVM exception (permissive), so it may ship as a separately installed package.
 - **Steps:**
   - **11A Real `fastix` target in LLVM:** Fastix gets its own target triple, `aarch64-unknown-fastix` (later `x86_64-unknown-fastix`). Fastix never pretends to be Linux: programs must not see `__linux__`, because they would then call Linux-only APIs that Fastix does not have. Write the design in an ADR first, then add:
     - `llvm::Triple`: a `Fastix` OS type, parsed from and printed as `fastix`.
@@ -1018,6 +1020,31 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
   - Inside Fastix, native Clang compiles and links `hello.c` and `hello.cpp` (static and dynamic), and the rebuilt ports pass the same tests as their host-built copies.
   - The Fastix image rebuilt inside Fastix boots in QEMU and passes `tools/check.sh` test suites (host-tool steps excepted).
   - Measured and recorded in `PROGRESS.md`: Clang install size, peak RAM while compiling `sqlite3.c`, and compile time vs the host (state QEMU TCG / HVF / hardware).
+
+### Phase 12 (Post-v1.0): Foreign Driver Hosts (seL4 + NetBSD Drivers in Base, Optional DDE Linux)
+- **Objectives:** Support real hardware that Fastix has no native driver for (USB, network cards, Wi-Fi, storage controllers) by running proven seL4-ecosystem, NetBSD, and Linux driver source code inside isolated Fastix driver processes, in that order of preference.
+- **Prerequisites:** v1.0 (Phases 0–10), in particular the musl port and threads (5, 3), `x86_64` with PCI and real-hardware bring-up (9, 10), and the Phase 7 network tests.
+- **Rules for this phase:**
+  - **seL4-ecosystem drivers come first.** They already target seL4, so they need the thinnest glue: `util_libs` (`libplatsupport`, `libethdrivers`, `libsatadrivers`, `libvirtio`, `libpci`; already pinned in `third_party/util_libs/`) and the seL4 Device Driver Framework (sDDF, pinned in `third_party/sddf/`). Only BSD/MIT-licensed driver files may enter the base image; `util_libs` also contains GPL-2.0 files (mostly some Ethernet drivers), which are NEVER used in the base image. Licenses are checked per file, not per library.
+  - **NetBSD drivers are part of the base image.** They are BSD-licensed, so they meet the Section 8.1 license policy. `devd` starts a NetBSD driver host only when matching hardware is found, so machines without that hardware pay disk space but no RAM or CPU. Adding them changes the Section 1.4 image budget: 12B measures the real size and records the new budget in an ADR (budgets change only through an ADR).
+  - **DDE Linux is an optional package and is NEVER in the base image.** Linux drivers are GPL-2.0-only, so the DDE Linux package (Linux code + its shim) is GPL, installed separately, and talks to Fastix only through IPC; no Fastix base code links with it. The base image must boot and pass every test without it. `tools/check.sh` gains a check that no DDE Linux or other GPL file appears in the base image.
+  - This is NOT Linux binary compatibility (Section 1.5): drivers are recompiled from source; no Linux `.ko` files are loaded.
+  - **Foreign drivers speak the native Fastix driver protocol** (`dev_proto.h`, e.g. `BLK_OP_*` and the `netd` packet rings). `vfsd`, `netd`, and every other server cannot tell a foreign driver from a native one, so no server changes for this phase. Where several drivers cover the same device, the order is: native Fastix driver, then seL4-ecosystem driver, then NetBSD, then DDE Linux.
+  - Every foreign driver host is its own isolated process started and restarted by `devd`, with ONLY its own device's MMIO, IRQ, DMA, and PCI capabilities. A crashing foreign driver never affects other drivers or servers.
+  - Upstream code is pinned (`third_party/util_libs/`, `third_party/sddf/`, `third_party/netbsd-src/`, `third_party/linux/` at a Linux LTS release) and never edited in place; patches are small and numbered.
+- **Steps:**
+  - **12A Driver host framework (ADR first):** a generic "foreign driver host" process type in `devd`. It receives device capabilities (MMIO, IRQ, DMA pool, PCI config access) like a native driver, may link Fastix musl + threads (unlike native drivers), and exports the native Fastix driver protocol. Record the DMA risk: without an IOMMU a DMA-capable device can write anywhere in RAM, so isolation is only complete where seL4 supports the IOMMU (x86 VT-d) or the SMMU.
+    The first users of the framework are **seL4-ecosystem drivers**: (1) `util_libs` drivers, by implementing their `ps_io_ops` callbacks (map device memory, allocate DMA, register IRQs) on top of `libdriver`; (2) sDDF drivers, through a small Microkit-compatibility layer (`microkit_notify`, `microkit_irq_ack`, the `init`/`notified` entry points) and sDDF's shared-memory queues mapped onto the Fastix driver protocol. First targets on QEMU: sDDF's VirtIO network and block drivers and the `libplatsupport` serial/timer drivers; then the Raspberry Pi 4 (`bcm2711`) drivers for Phase 10 hardware.
+  - **12B NetBSD rump drivers (base):** implement NetBSD's `rumpuser` hypercall interface (memory, threads, locks, clocks, I/O) on Fastix, plus the PCI and interrupt hypercalls on top of 12A. First targets, all emulated by QEMU so they are testable headlessly: xHCI USB host + USB mass storage, an AHCI disk controller, and the Intel `e1000` network card; then the drivers needed for the Phase 10 real-hardware targets. Measure the base image size and RAM use with them and record the new budget (ADR).
+  - **12C DDE Linux (optional package, not in base):** a Linux driver environment in the style of Genode's DDE Linux (`lx_emul`), which imitates the Linux kernel functions a driver calls, packaged in `drivers/foreign/dde_linux/` and built into a separate installable package. First check the licenses in an ADR: Genode's own code is AGPL-3.0 and Linux is GPL-2.0-only, which may not combine. If they don't, write Fastix's own GPL-2.0 shim using DDE Linux's design as the reference instead of its code. First target: a Linux network driver QEMU emulates (`e1000e`); then real-hardware drivers with no NetBSD equivalent (e.g. Raspberry Pi Wi-Fi). Graphics drivers are a stretch goal.
+  - **12D Hardening:** fault-injection and restart tests for every foreign driver; measure size and RAM use; document per-driver status in `drivers/foreign/INVENTORY.md` (driver → source (Fastix / seL4 / NetBSD / Linux) → base or DDE package → status → test).
+- **Exit Criteria:**
+  - ADRs exist for 12A (driver host design + DMA/IOMMU limits + per-file license list of the seL4 drivers used), 12B (new base image budget with measured sizes), and 12C (license decision).
+  - seL4-ecosystem drivers (base image): on QEMU, an sDDF VirtIO network driver passes the Phase 7 network tests and an sDDF or `util_libs` block driver passes the Phase 4 storage tests, through the unchanged `vfsd`/`netd`.
+  - NetBSD (base image): on QEMU, a USB stick and an AHCI disk work as block devices through `vfsd` (files written, synced, read back after reboot), and the `e1000` driver passes the Phase 7 network tests.
+  - DDE Linux (package installed): one Linux network driver passes the same Phase 7 network tests.
+  - Killing any foreign driver mid-transfer is recovered by `devd` with 0 leaks and no other process affected; no server source changed for these drivers.
+  - The base image (with NetBSD drivers, without DDE Linux) stays within its ADR budget and passes `tools/check.sh`; the license check confirms no GPL file in the base image.
 
 ---
 
