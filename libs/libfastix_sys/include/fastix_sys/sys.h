@@ -258,11 +258,11 @@ static inline void fastix_win_leave(void)
 }
 
 /*
- * read(2)/write(2) for any FD: asks vfsd first (copying through the I/O window, at most one
- * window per call), and if vfsd answers that procd owns the FD (pipes, eventfds), repeats the
- * call at procd with the caller's buffer. Phase 5 adds an FD-owner cache to skip the detour.
+ * read(2)/write(2) at vfsd, copying through the I/O window (at most one window per call). Sets
+ * *procd_fd, without calling procd, when vfsd answers that procd owns the FD (pipes, eventfds).
  */
-static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len)
+static inline int64_t fastix_fd_try_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len,
+                                       int *procd_fd)
 {
     uint64_t more[FASTIX_CALL_MORE];
     uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
@@ -277,7 +277,19 @@ static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t 
         __builtin_memcpy(buf, win, (size_t)r);
     }
     fastix_win_leave();
-    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
+    *procd_fd = r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD;
+    return r;
+}
+
+/*
+ * read(2)/write(2) for any FD: vfsd first; if procd owns the FD, the call is repeated at procd
+ * with the caller's buffer. Phase 5 adds an FD-owner cache to skip the detour.
+ */
+static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len)
+{
+    int procd_fd = 0;
+    int64_t r = fastix_fd_try_rw(nr, fd, buf, len, &procd_fd);
+    if (procd_fd) {
         return fastix_sys3(nr, (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)buf, len);
     }
     return r;

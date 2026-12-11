@@ -12,6 +12,7 @@
 #include <libos/assert.h>
 #include <libos/mem.h>
 #include <libos/slab.h>
+#include "frame.h"
 #include "futex.h"
 #include "heap.h"
 #include "pipe.h"
@@ -298,6 +299,22 @@ int sig_sys_suspend(struct thread *t, uint64_t mask_u)
 
 static struct fastix_sigframe sigret_buf; /* off procd's stack (single-threaded server) */
 
+#define SAVED_MR_OFF (offsetof(seL4_IPCBuffer, msg) + FASTIX_SIGFRAME_MR_FIRST * sizeof(seL4_Word))
+_Static_assert(FASTIX_SIGFRAME_MR_FIRST + FASTIX_SIGFRAME_MR_COUNT <= seL4_MsgMaxLength,
+               "saved message words exceed the IPC buffer");
+
+void sig_mrs_save(const struct thread *t, struct fastix_sigframe *frame)
+{
+    if (frame_read(t->ipcbuf, SAVED_MR_OFF, frame->saved_mr, sizeof(frame->saved_mr)) != 0) {
+        memset(frame->saved_mr, 0, sizeof(frame->saved_mr));
+    }
+}
+
+static void sig_mrs_restore(const struct thread *t, const struct fastix_sigframe *frame)
+{
+    (void)frame_write(t->ipcbuf, SAVED_MR_OFF, frame->saved_mr, sizeof(frame->saved_mr), false);
+}
+
 void sig_sys_return(struct thread *t, uint64_t frame_sp)
 {
     struct proc *p = t->proc;
@@ -307,6 +324,7 @@ void sig_sys_return(struct thread *t, uint64_t frame_sp)
         return;
     }
 
+    sig_mrs_restore(t, &sigret_buf);
     t->sigmask = sigret_buf.uc.uc_sigmask[0] & ~UNCATCHABLE_MASK;
     t->has_saved_sigmask = false;
 

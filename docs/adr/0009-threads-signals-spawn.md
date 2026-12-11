@@ -51,6 +51,16 @@
      `read` or `waitpid`, musl's unmodified `cancel_handler` sees `pc` in
      `[__cp_begin, __cp_end)` and redirects `uc->uc_mcontext.pc` to `__cp_cancel`.
 
+## Review fixes (2026-12-11)
+
+- Call arguments 5+ and reply words 5+ live in the IPC buffer, not in registers. `procd` now
+  saves IPC buffer `msg[4..7]` in each signal frame (`saved_mr`, appended so no offset moves)
+  and restores it on sigreturn, so a handler's own calls cannot change them for the call it
+  interrupted: one about to start (including `__fastix_cp_prep`'s `msg[4]`/`msg[5]`), one being
+  restarted, or one just answered.
+- `fastix_fd_try_rw` (`fastix_sys/sys.h`) is the one vfsd read/write path; `fastix_fd_rw` and
+  the cancellation-point `read`/`write` both use it.
+
 ## Known Issues
 
 - `readv`/`writev` on a blocking pipe/eventfd runs through `vfs_call.c` rather than

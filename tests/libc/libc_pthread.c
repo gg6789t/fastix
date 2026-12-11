@@ -23,9 +23,10 @@
 #define NDETACHED  12
 #define LOCK_ITERS 2000
 
-static int failed;
+static int failed, checks;
 static void check(const char *name, int cond)
 {
+    checks++;
     if (!cond) {
         printf("FAIL: %s\n", name);
         failed++;
@@ -496,6 +497,6 @@ int main(void)
     test_cancel();
     test_signals_synccall_and_mtfork();
     test_cp_pagein_pipe_into_mmap();
-    printf("libc_pthread: %d failed\n", failed);
+    printf("libc_pthread: %d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

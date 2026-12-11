@@ -133,7 +133,7 @@ int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_pl
     }
     if (nr == FASTIX_SYS_read || nr == FASTIX_SYS_write) {
         int procd_fd = 0;
-        int64_t r = sys_vfs_try_rw(nr, (int32_t)a[0], (void *)(uintptr_t)a[1], a[2], &procd_fd);
+        int64_t r = fastix_fd_try_rw(nr, (int32_t)a[0], (void *)(uintptr_t)a[1], a[2], &procd_fd);
         if (!procd_fd) {
             *done_res = r;
             return 0;

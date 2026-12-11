@@ -2,7 +2,8 @@
  * test_sig.c - Phase 3B behavioral tests: nested signals, sigaltstack, FPU/SIMD
  * preservation across signals, sigprocmask/sigpending/sigsuspend, realtime queued
  * signals, EINTR vs SA_RESTART, SIGSTOP/SIGCONT + WUNTRACED/WCONTINUED + SIGCHLD,
- * nanosleep/clock_nanosleep, setitimer/alarm, and POSIX timer_create/settime/delete.
+ * nanosleep/clock_nanosleep, setitimer/alarm, POSIX timer_create/settime/delete, and
+ * IPC buffer argument words kept across a signal handler.
  */
 #include <stdint.h>
 
@@ -511,6 +512,66 @@ static void t_timers(void)
     vmtest_report("timers_nanosleep_itimer_posix_timer", ok);
 }
 
+/* ---- 6. IPC buffer words 5+ survive a signal handler ---- */
+
+static volatile int mr_hits;
+
+/* A 6-argument call: its arguments 5 and 6 (fd, offset) go to IPC buffer msg[4], msg[5]. */
+static void handle_mr_clobber(int sig)
+{
+    (void)sig;
+    int64_t m = fastix_sys6(FASTIX_SYS_mmap, 0, PAGE, RW, FASTIX_MAP_PRIVATE | FASTIX_MAP_ANONYMOUS,
+                            (uint64_t)-1, 0);
+    if (m > 0) {
+        (void)fastix_sys2(FASTIX_SYS_munmap, (uint64_t)m, PAGE);
+    }
+    mr_hits++;
+}
+
+static void put_mr_pattern(uint64_t seed)
+{
+    seL4_IPCBuffer *b = fastix_ipcbuf();
+    for (unsigned i = 0; i < FASTIX_SIGFRAME_MR_COUNT; i++) {
+        b->msg[FASTIX_SIGFRAME_MR_FIRST + i] = seed + i;
+    }
+}
+
+static int mr_pattern_kept(uint64_t seed)
+{
+    const seL4_IPCBuffer *b = fastix_ipcbuf();
+    int ok = 1;
+    for (unsigned i = 0; i < FASTIX_SIGFRAME_MR_COUNT; i++) {
+        ok &= b->msg[FASTIX_SIGFRAME_MR_FIRST + i] == seed + i;
+    }
+    return ok;
+}
+
+static void t_ipcbuf_words_survive_handler(void)
+{
+    int ok = 1;
+    struct fastix_sigaction sa = { .handler = (uint64_t)(uintptr_t)&handle_mr_clobber };
+    ok &= sys_sigaction(FASTIX_SIGALRM, &sa, 0) == 0;
+
+    /* A. Timer signal on a running thread (the gap before a call's svc). */
+    mr_hits = 0;
+    put_mr_pattern(0x5151000000000000ULL);
+    struct fastix_itimerval once = { .it_value = { 0, 2000 } }; /* 2 ms */
+    ok &= fastix_sys3(FASTIX_SYS_setitimer, FASTIX_ITIMER_REAL, (uint64_t)(uintptr_t)&once, 0) == 0;
+    uint64_t t0 = fastix_clock_mono_ns();
+    while (mr_hits == 0 && fastix_clock_mono_ns() - t0 < 1000000000ULL) {
+    }
+    ok &= mr_hits == 1 && mr_pattern_kept(0x5151000000000000ULL);
+
+    /* B. Signal delivered as a call returns (kill to self). */
+    put_mr_pattern(0x7272000000000000ULL);
+    ok &= sys_kill((int32_t)fastix_procinfo()->pid, FASTIX_SIGALRM) == 0;
+    ok &= mr_hits == 2 && mr_pattern_kept(0x7272000000000000ULL);
+
+    struct fastix_sigaction dfl = { .handler = FASTIX_SIG_DFL };
+    ok &= sys_sigaction(FASTIX_SIGALRM, &dfl, 0) == 0;
+    vmtest_report("signal_handler_keeps_ipc_buffer_args_5_to_8", ok);
+}
+
 void run_sig_tests(void)
 {
     t_nested_altstack_fpu();
@@ -518,4 +579,5 @@ void run_sig_tests(void)
     t_eintr_restart();
     t_stop_cont_sigchld();
     t_timers();
+    t_ipcbuf_words_survive_handler();
 }

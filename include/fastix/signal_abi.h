@@ -186,6 +186,15 @@ struct fastix_ucontext {
     struct fastix_sigcontext uc_mcontext;
 };
 
+/*
+ * IPC buffer message words procd saves in each signal frame and restores on sigreturn:
+ * arguments 5+ of a call and reply words 5+ live there, not in registers, so a handler's own
+ * calls would overwrite them for the call it interrupted (one about to start, restarting, or
+ * just answered).
+ */
+#define FASTIX_SIGFRAME_MR_FIRST 4u
+#define FASTIX_SIGFRAME_MR_COUNT 4u
+
 struct fastix_sigframe {
     uint64_t magic;
     uint64_t handler;
@@ -195,6 +204,7 @@ struct fastix_sigframe {
     uint64_t pad;
     struct fastix_siginfo info;
     struct fastix_ucontext uc;
+    uint64_t saved_mr[FASTIX_SIGFRAME_MR_COUNT]; /* IPC buffer msg[MR_FIRST..] */
 };
 
 static inline uint64_t fastix_sig_bit(int sig)

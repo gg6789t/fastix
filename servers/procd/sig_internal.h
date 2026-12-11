@@ -37,6 +37,9 @@ int sig_next_deliverable(const struct thread *t);
 /* True if `sp` is on t's alternate signal stack. */
 bool sig_on_altstack(const struct thread *t, uint64_t sp);
 
+/* Copies the thread's IPC buffer msg[FASTIX_SIGFRAME_MR_FIRST..] into a new signal frame. */
+void sig_mrs_save(const struct thread *t, struct fastix_sigframe *frame);
+
 /* Dequeues the lowest pending signal of `t` in `set` and writes its siginfo to `info_u`
  * (if non-zero). Returns the signal number, 0 if none is pending, or -errno. */
 int sig_take_waited(struct thread *t, uint64_t set, uint64_t info_u);

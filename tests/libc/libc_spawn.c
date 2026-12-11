@@ -21,9 +21,10 @@
 
 extern char **environ;
 
-static int failed;
+static int failed, checks;
 static void check(const char *name, int cond)
 {
+    checks++;
     if (!cond) {
         printf("FAIL: %s\n", name);
         failed++;
@@ -246,6 +247,6 @@ int main(void)
     test_vfork_exit_and_exec();
     test_posix_spawn();
     test_siginfo_ucontext_waitid();
-    printf("libc_spawn: %d failed\n", failed);
+    printf("libc_spawn: %d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

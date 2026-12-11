@@ -298,6 +298,30 @@ bool sig_on_altstack(const struct thread *t, uint64_t sp)
 /* Single-threaded procd scratch so 4.7 KB signal frames never sit on procd's stack. */
 static struct fastix_sigframe sigframe_buf;
 
+/* Fills sigframe_buf: saved registers, siginfo, mask to restore and IPC buffer words. */
+static void fill_sigframe(const struct thread *t, int sig, const struct fastix_siginfo *info,
+                          const seL4_UserContext *saved_regs, uint64_t restore_mask,
+                          bool already_alt)
+{
+    memset(&sigframe_buf, 0, sizeof(sigframe_buf));
+    sigframe_buf.magic = FASTIX_SIGFRAME_MAGIC;
+    sigframe_buf.handler = t->proc->sigact[sig].handler;
+    sigframe_buf.procd_ep = fastix_cptr_thread_ep(t->tid_slot);
+    sigframe_buf.saved_on_altstack = already_alt ? 1 : 0;
+    sigframe_buf.tls = arch_regs_get_tls(saved_regs);
+    sigframe_buf.info = *info;
+    sigframe_buf.uc.uc_stack = t->altstack;
+    sigframe_buf.uc.uc_sigmask[0] = restore_mask;
+    arch_regs_to_sigctx(saved_regs, &sigframe_buf.uc.uc_mcontext);
+    if (sig == FASTIX_SIGSEGV || sig == FASTIX_SIGBUS || sig == FASTIX_SIGILL ||
+        sig == FASTIX_SIGFPE || sig == FASTIX_SIGTRAP) {
+        sigframe_buf.uc.uc_mcontext.fault_addr = info->si_addr;
+    }
+    sigframe_buf.uc.uc_mcontext.fpu.magic = FASTIX_FPSIMD_MAGIC;
+    sigframe_buf.uc.uc_mcontext.fpu.size = sizeof(struct fastix_fpu_state);
+    sig_mrs_save(t, &sigframe_buf);
+}
+
 /* Pushes a signal frame onto `t`'s user stack and resumes `t` into the VDSO entry trampoline. */
 static bool push_sigframe_and_run(struct thread *t, int sig, const struct fastix_siginfo *info,
                                   const seL4_UserContext *saved_regs, uint64_t restore_mask)
@@ -316,22 +340,7 @@ static bool push_sigframe_and_run(struct thread *t, int sig, const struct fastix
     }
     uint64_t frame_sp = (top_sp - sizeof(sigframe_buf)) & ~15ULL;
 
-    memset(&sigframe_buf, 0, sizeof(sigframe_buf));
-    sigframe_buf.magic = FASTIX_SIGFRAME_MAGIC;
-    sigframe_buf.handler = handler;
-    sigframe_buf.procd_ep = fastix_cptr_thread_ep(t->tid_slot);
-    sigframe_buf.saved_on_altstack = already_alt ? 1 : 0;
-    sigframe_buf.tls = arch_regs_get_tls(saved_regs);
-    sigframe_buf.info = *info;
-    sigframe_buf.uc.uc_stack = t->altstack;
-    sigframe_buf.uc.uc_sigmask[0] = restore_mask;
-    arch_regs_to_sigctx(saved_regs, &sigframe_buf.uc.uc_mcontext);
-    if (sig == FASTIX_SIGSEGV || sig == FASTIX_SIGBUS || sig == FASTIX_SIGILL ||
-        sig == FASTIX_SIGFPE || sig == FASTIX_SIGTRAP) {
-        sigframe_buf.uc.uc_mcontext.fault_addr = info->si_addr;
-    }
-    sigframe_buf.uc.uc_mcontext.fpu.magic = FASTIX_FPSIMD_MAGIC;
-    sigframe_buf.uc.uc_mcontext.fpu.size = sizeof(struct fastix_fpu_state);
+    fill_sigframe(t, sig, info, saved_regs, restore_mask, already_alt);
 
     if (vms_write_user(p->vs, frame_sp, &sigframe_buf, sizeof(sigframe_buf)) != 0) {
         return false; /* stack overflow: caller kills process with SIGSEGV */

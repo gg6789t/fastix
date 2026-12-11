@@ -34,7 +34,7 @@ The full design and roadmap is in [`AGENTS.md`](AGENTS.md).
 | 6–10 | Shell + userland (toybox, dash), networking, SMP, x86_64, tuning | Planned |
 
 Everything is tested automatically: 14 host unit-test programs (randomized, run under
-AddressSanitizer and UndefinedBehaviorSanitizer) and 89 behavioural tests that boot Fastix
+AddressSanitizer and UndefinedBehaviorSanitizer) and 92 behavioural tests that boot Fastix
 headless in QEMU (5 boots, including `ext2` disk images checked again after each reboot).
 `tools/check.sh` runs all of it.
 
