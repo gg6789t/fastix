@@ -10,8 +10,12 @@
 /* Include signal_abi.h before musl <signal.h>, which #defines si_pid/si_addr/... as macros. */
 #include <fastix/abi.h>
 #include <fastix/errno.h>
+#include <fastix/fs_abi.h>
 #include <fastix/futex_abi.h>
+#include <fastix/mman.h>
 #include <fastix/signal_abi.h>
+#include <fastix/sys_abi.h>
+#include <fastix/time_abi.h>
 #include <fastix_sys/syscall.h>
 
 enum {
@@ -25,7 +29,16 @@ enum {
 
 #include <sched.h>
 #include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/random.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+#include <time.h>
 #include <ucontext.h>
 
 /* Prove musl's AArch64 signal/clone ABIs match Fastix's headers and assembly constants. */
@@ -58,6 +71,50 @@ _Static_assert(CLONE_SETTLS == FASTIX_CLONE_SETTLS &&
                "CLONE_* thread flags");
 _Static_assert(FASTIX_EPAGEIN == 4094, "syscall_cp.s EPAGEIN constant");
 _Static_assert(FASTIX_ENOSYS == 38, "clone.s ENOSYS constant");
+
+/* Prove musl's Step 5D structs and constants match include/fastix/. */
+_Static_assert(sizeof(struct utsname) == sizeof(struct fastix_utsname), "utsname size");
+_Static_assert(sizeof(struct rlimit) == sizeof(struct fastix_rlimit), "rlimit size");
+_Static_assert(RLIM_NLIMITS == FASTIX_RLIM_NLIMITS && RLIM_INFINITY == FASTIX_RLIM_INFINITY &&
+                   RLIMIT_STACK == FASTIX_RLIMIT_STACK && RLIMIT_NOFILE == FASTIX_RLIMIT_NOFILE &&
+                   RLIMIT_AS == FASTIX_RLIMIT_AS,
+               "rlimit constants");
+_Static_assert(sizeof(struct tms) == sizeof(struct fastix_tms), "tms size");
+_Static_assert(offsetof(struct rusage, ru_nivcsw) + sizeof(long) == sizeof(struct fastix_rusage) &&
+                   offsetof(struct rusage, ru_maxrss) ==
+                       offsetof(struct fastix_rusage, ru_maxrss) &&
+                   RUSAGE_SELF == FASTIX_RUSAGE_SELF && RUSAGE_CHILDREN == FASTIX_RUSAGE_CHILDREN &&
+                   RUSAGE_THREAD == FASTIX_RUSAGE_THREAD,
+               "rusage ABI");
+_Static_assert(sizeof(struct statfs) == sizeof(struct fastix_statfs) &&
+                   offsetof(struct statfs, f_namelen) ==
+                       offsetof(struct fastix_statfs, f_namelen) &&
+                   offsetof(struct statfs, f_frsize) == offsetof(struct fastix_statfs, f_frsize),
+               "statfs ABI");
+_Static_assert(UTIME_NOW == FASTIX_UTIME_NOW && UTIME_OMIT == FASTIX_UTIME_OMIT, "UTIME_*");
+_Static_assert(TIOCGWINSZ == FASTIX_TIOCGWINSZ && TCGETS == FASTIX_TCGETS &&
+                   FIONREAD == FASTIX_FIONREAD && FIONBIO == FASTIX_FIONBIO &&
+                   FIONCLEX == FASTIX_FIONCLEX && FIOCLEX == FASTIX_FIOCLEX,
+               "ioctl constants");
+_Static_assert(GRND_NONBLOCK == FASTIX_GRND_NONBLOCK && GRND_RANDOM == FASTIX_GRND_RANDOM,
+               "GRND_*");
+_Static_assert(MADV_NORMAL == FASTIX_MADV_NORMAL && MADV_RANDOM == FASTIX_MADV_RANDOM &&
+                   MADV_SEQUENTIAL == FASTIX_MADV_SEQUENTIAL &&
+                   MADV_WILLNEED == FASTIX_MADV_WILLNEED && MADV_DONTNEED == FASTIX_MADV_DONTNEED &&
+                   MADV_FREE == FASTIX_MADV_FREE,
+               "MADV_*");
+_Static_assert(MREMAP_MAYMOVE == FASTIX_MREMAP_MAYMOVE && MREMAP_FIXED == FASTIX_MREMAP_FIXED &&
+                   MREMAP_DONTUNMAP == FASTIX_MREMAP_DONTUNMAP,
+               "MREMAP_*");
+_Static_assert(CLOCK_PROCESS_CPUTIME_ID == FASTIX_CLOCK_PROCESS_CPUTIME_ID &&
+                   CLOCK_THREAD_CPUTIME_ID == FASTIX_CLOCK_THREAD_CPUTIME_ID &&
+                   CLOCK_MONOTONIC_RAW == FASTIX_CLOCK_MONOTONIC_RAW &&
+                   CLOCK_REALTIME_COARSE == FASTIX_CLOCK_REALTIME_COARSE &&
+                   CLOCK_MONOTONIC_COARSE == FASTIX_CLOCK_MONOTONIC_COARSE,
+               "CLOCK_*");
+_Static_assert(SCHED_OTHER == FASTIX_SCHED_OTHER && SCHED_FIFO == FASTIX_SCHED_FIFO &&
+                   SCHED_RR == FASTIX_SCHED_RR,
+               "SCHED_*");
 
 /* Fastix number + 1 for each Linux SYS_* number (0 = no Fastix call). */
 #define MAP(name) [SYS_##name] = FASTIX_SYS_##name + 1
@@ -251,6 +308,17 @@ static long fastix_clone(const uint64_t a[6])
     return -FASTIX_ENOSYS;
 }
 
+static long fastix_sched_prio(long n, long policy)
+{
+    if (policy == FASTIX_SCHED_OTHER) {
+        return 0;
+    }
+    if (policy == FASTIX_SCHED_FIFO || policy == FASTIX_SCHED_RR) {
+        return n == SYS_sched_get_priority_max ? 99 : 1;
+    }
+    return -FASTIX_EINVAL;
+}
+
 static int map_sysno(long n, uint32_t *out)
 {
     if (n < 0 || (unsigned long)n >= sizeof(sysmap) / sizeof(sysmap[0]) || sysmap[n] == 0) {
@@ -268,6 +336,9 @@ __attribute__((visibility("hidden"))) long __fastix_syscall(long n, long a, long
     uint32_t fnr = 0;
     if (n == SYS_clone) {
         return fastix_clone(args);
+    }
+    if (n == SYS_sched_get_priority_max || n == SYS_sched_get_priority_min) {
+        return fastix_sched_prio(n, a);
     }
     if (!map_sysno(n, &fnr)) {
         return -FASTIX_ENOSYS;

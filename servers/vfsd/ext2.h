@@ -139,6 +139,7 @@ int ext2_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out);
 
 /* ext2_super.c: whole filesystem */
 int ext2_sync_fs(struct vnode *root);
+int ext2_statfs(struct vnode *root, struct fastix_statfs *out);
 void ext2_destroy(struct vnode *root);
 void ext2_free_node(struct vnode *v); /* ext2_inode.c */
 

@@ -109,4 +109,6 @@ void run_libc_tests(void)
               "libc_pthread: 38 checks, 0 failed\n");
     t_program("musl_vfork_posix_spawn_siginfo_ucontext_waitid_zero_leak", "/bin/libc_spawn",
               "libc_spawn: 20 checks, 0 failed\n");
+    t_program("musl_sys5d_ioctl_uname_random_rlimit_rusage_statfs_utime_chown_mremap_zero_leak",
+              "/bin/libc_sys5d", "libc_sys5d: 82 checks, 0 failed\n");
 }

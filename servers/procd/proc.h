@@ -13,6 +13,7 @@
 
 #include <fastix/config.h>
 #include <fastix/signal_abi.h>
+#include <fastix/sys_abi.h>
 #include <libos/compiler.h>
 #include <libos/list.h>
 #include <sel4/sel4.h>
@@ -171,6 +172,14 @@ struct proc {
     char exe[256];
     char cmdline[256];
     uint16_t cmdline_len;
+
+    /* Resource limits and accounting (Phase 5D, sys_misc.c). */
+    struct fastix_rlimit rlim[FASTIX_RLIM_NLIMITS];
+    uint64_t start_ns;
+    uint64_t exit_cpu_ns;
+    uint64_t exit_rss_kb;
+    uint64_t child_cpu_ns;
+    uint64_t child_maxrss_kb;
 
     uint64_t ipc_count; /* calls received from this process (tests) */
 };

@@ -52,7 +52,18 @@ int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags
                       uint64_t out_extra[4]);
 int64_t fs_msync(uint64_t vnode_id, uint64_t start_page, uint64_t end_page);
 
-/* Shared by both files: stat of an open file, chmod of a vnode. */
+/* fs_attr.c */
+int64_t fs_ioctl(struct client *c, const uint64_t a[6]);
+int64_t fs_statfs(struct client *c, const uint64_t a[6]);
+int64_t fs_fstatfs(struct client *c, const uint64_t a[6]);
+int64_t fs_utimensat(struct client *c, const uint64_t a[6]);
+int64_t fs_fchown(struct client *c, const uint64_t a[6]);
+int64_t fs_fchownat(struct client *c, const uint64_t a[6]);
+int64_t fs_getrandom(struct client *c, const uint64_t a[6]);
+
+/* Shared across fs_*.c: path walk, stat of an open file, chmod of a vnode. */
+int64_t fs_walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigned flags,
+                   struct walk *w);
 void fs_stat_ofd(const struct ofd *o, struct fastix_stat *st);
 int64_t fs_chmod_vnode(struct vnode *v, const struct cred *cr, uint64_t mode);
 

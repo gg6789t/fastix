@@ -328,6 +328,12 @@ static int vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t pr
     return err;
 }
 
+int vm_vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot, uint32_t flags,
+               struct anon_shm *shm, uint64_t shm_off)
+{
+    return vma_new(vs, start, end, prot, flags, shm, shm_off);
+}
+
 int vm_vma_new_file(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot, uint32_t flags,
                     struct file_map *fmap, uint64_t file_off)
 {

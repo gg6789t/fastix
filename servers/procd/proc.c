@@ -24,6 +24,7 @@
 #include "proc_internal.h"
 #include "vfslink.h"
 #include "signal.h"
+#include "sys_misc.h"
 #include "timer.h"
 #include "vdso.h"
 
@@ -36,7 +37,6 @@ static struct proc *table[FASTIX_MAX_PROCS]; /* slot = pid % FASTIX_MAX_PROCS */
 static uint64_t n_procs;
 static uint32_t last_pid;
 static uint16_t next_gen = 1;
-static uint64_t total_ram_bytes;
 static seL4_CPtr endpoint;
 static seL4_CPtr sched_control;
 
@@ -208,6 +208,7 @@ static int proc_alloc(struct proc *parent, uint32_t ppid, struct proc **out)
     p->vfs_slot = VFSLINK_NO_SLOT;
     sig_proc_init(p, parent);
     timer_proc_init(p);
+    sys_misc_init_proc(p, parent);
     table[pid % FASTIX_MAX_PROCS] = p;
     n_procs++;
     *out = p;
@@ -593,6 +594,7 @@ int proc_wait(struct proc *p, int32_t pid, uint64_t options, uint32_t *child_pid
             }
             *status = c->status;
             if (consume) {
+                sys_misc_on_reap(p, c);
                 proc_free(c);
             }
             return 0;
@@ -708,6 +710,7 @@ void proc_exit(struct proc *p, int status)
             futex_exit_robust_list(t);
         }
     }
+    sys_misc_on_exit(p);
     release(p);
     vfslink_exit(p);
     p->zombie = true;
@@ -786,14 +789,4 @@ void proc_set_exec_meta(struct proc *p, const char *exe_path, const char *const 
         }
         p->cmdline_len = (uint16_t)pos;
     }
-}
-
-void proc_set_total_ram(uint64_t bytes)
-{
-    total_ram_bytes = bytes;
-}
-
-uint64_t proc_total_ram(void)
-{
-    return total_ram_bytes;
 }

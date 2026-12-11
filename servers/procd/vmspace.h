@@ -90,6 +90,9 @@ LIBOS_MUST_CHECK int vms_mmap(struct vmspace *vs, uint64_t addr, uint64_t len, u
                               uint32_t flags, uint64_t *out);
 LIBOS_MUST_CHECK int vms_munmap(struct vmspace *vs, uint64_t addr, uint64_t len);
 LIBOS_MUST_CHECK int vms_mprotect(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot);
+LIBOS_MUST_CHECK int vms_madvise(struct vmspace *vs, uint64_t addr, uint64_t len, int advice);
+LIBOS_MUST_CHECK int vms_mremap(struct vmspace *vs, uint64_t old_addr, uint64_t old_len,
+                                uint64_t new_len, uint32_t flags, uint64_t new_addr, uint64_t *out);
 
 /* brk: on success or failure *out is the (possibly unchanged) break; never returns an error. */
 void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t *out);

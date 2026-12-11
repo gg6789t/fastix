@@ -198,17 +198,23 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_dup:        return sys_dup(c, (int64_t)a[0]);
     case FASTIX_SYS_dup3:       return sys_dup3(c, (int64_t)a[0], (int64_t)a[1], a[2]);
     case FASTIX_SYS_fcntl:      return sys_fcntl(c, (int64_t)a[0], a[1], a[2]);
+    case FASTIX_SYS_ioctl:      return fs_ioctl(c, a);
     case FASTIX_SYS_fsync:      return fs_fsync(c, a);
     case FASTIX_SYS_fdatasync:  return fs_fsync(c, a);
     case FASTIX_SYS_sync:       return fs_sync();
     case FASTIX_SYS_syncfs:     return fs_syncfs(c, a);
     case FASTIX_SYS_fstat:      return fs_fstat(c, a);
     case FASTIX_SYS_newfstatat: return fs_newfstatat(c, a);
+    case FASTIX_SYS_statfs:     return fs_statfs(c, a);
+    case FASTIX_SYS_fstatfs:    return fs_fstatfs(c, a);
     case FASTIX_SYS_getdents64: return fs_getdents64(c, a);
     case FASTIX_SYS_ftruncate:  return fs_ftruncate(c, a);
     case FASTIX_SYS_truncate:   return fs_truncate(c, a);
     case FASTIX_SYS_fchmod:     return fs_fchmod(c, a);
     case FASTIX_SYS_fchmodat:   return fs_fchmodat(c, a);
+    case FASTIX_SYS_fchown:     return fs_fchown(c, a);
+    case FASTIX_SYS_fchownat:   return fs_fchownat(c, a);
+    case FASTIX_SYS_utimensat:  return fs_utimensat(c, a);
     case FASTIX_SYS_faccessat:  return fs_faccessat(c, a);
     case FASTIX_SYS_mkdirat:    return fs_mkdirat(c, a);
     case FASTIX_SYS_unlinkat:   return fs_unlinkat(c, a);
@@ -221,6 +227,7 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_getcwd:     return fs_getcwd(c, a);
     case FASTIX_SYS_mount:      return fs_mount(c, a);
     case FASTIX_SYS_umount2:    return fs_umount2(c, a);
+    case FASTIX_SYS_getrandom:  return fs_getrandom(c, a);
 #ifdef FASTIX_TEST_HOOKS
     case FASTIX_VFS_TEST_STATS:        return test_stats();
     case FASTIX_VFS_TEST_PCACHE_STATS: return test_pcache_stats();

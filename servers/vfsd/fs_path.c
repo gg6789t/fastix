@@ -41,6 +41,11 @@ static int64_t walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigne
     return vfs_walk(&cr, vfs_root(), start, path, flags, w);
 }
 
+int64_t fs_walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigned flags, struct walk *w)
+{
+    return walk_at(c, dirfd, path_u, flags, path1, w);
+}
+
 /* Creates `name` in w->dir after the usual checks; *out gets a reference. */
 static int64_t create_in(struct client *c, struct walk *w, uint32_t mode, const char *target,
                          size_t tlen, struct vnode **out)

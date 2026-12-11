@@ -44,6 +44,8 @@ LIBOS_MUST_CHECK int vm_page_add_ex(struct vmspace *vs, uint64_t addr, struct fr
 void vm_page_remove(struct vmspace *vs, struct page *pg);
 LIBOS_MUST_CHECK int vm_page_apply(struct vmspace *vs, struct page *pg, uint32_t prot, bool shared,
                                    bool is_file, bool *changed);
+LIBOS_MUST_CHECK int vm_vma_new(struct vmspace *vs, uint64_t start, uint64_t end, uint32_t prot,
+                                uint32_t flags, struct anon_shm *shm, uint64_t shm_off);
 LIBOS_MUST_CHECK int vm_vma_new_file(struct vmspace *vs, uint64_t start, uint64_t end,
                                      uint32_t prot, uint32_t flags, struct file_map *fmap,
                                      uint64_t file_off);

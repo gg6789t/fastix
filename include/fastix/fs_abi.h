@@ -104,4 +104,40 @@ struct fastix_dirent64 {
     char d_name[];
 };
 
+/* utimensat() sentinel tv_nsec values (match musl <sys/stat.h>). */
+#define FASTIX_UTIME_NOW  0x3FFFFFFFL
+#define FASTIX_UTIME_OMIT 0x3FFFFFFEL
+
+/* ioctl() request numbers (match musl AArch64 <sys/ioctl.h>). */
+#define FASTIX_TCGETS     0x5401u
+#define FASTIX_TIOCGWINSZ 0x5413u
+#define FASTIX_FIONREAD   0x541Bu
+#define FASTIX_FIONBIO    0x5421u
+#define FASTIX_FIONCLEX   0x5450u
+#define FASTIX_FIOCLEX    0x5451u
+
+/* statfs() filesystem magic numbers (match Linux). */
+#define FASTIX_TMPFS_MAGIC      0x01021994ULL
+#define FASTIX_DEVFS_MAGIC      0x00001373ULL
+#define FASTIX_EXT2_SUPER_MAGIC 0x0000EF53ULL
+#define FASTIX_PROC_SUPER_MAGIC 0x00009FA0ULL
+#define FASTIX_PIPEFS_MAGIC     0x50495045ULL
+
+/* Matches musl/Linux AArch64 struct statfs (120 bytes). */
+struct fastix_statfs {
+    uint64_t f_type;
+    uint64_t f_bsize;
+    uint64_t f_blocks;
+    uint64_t f_bfree;
+    uint64_t f_bavail;
+    uint64_t f_files;
+    uint64_t f_ffree;
+    int32_t f_fsid[2];
+    uint64_t f_namelen;
+    uint64_t f_frsize;
+    uint64_t f_flags;
+    uint64_t f_spare[4];
+};
+_Static_assert(sizeof(struct fastix_statfs) == 120, "struct statfs must match musl AArch64");
+
 #endif /* FASTIX_FS_ABI_H */

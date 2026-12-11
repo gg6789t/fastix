@@ -351,6 +351,21 @@ int ext2_sync_fs(struct vnode *root)
     return err;
 }
 
+int ext2_statfs(struct vnode *root, struct fastix_statfs *out)
+{
+    const struct ext2_fs *fs = E(root)->fs;
+    out->f_type = FASTIX_EXT2_SUPER_MAGIC;
+    out->f_bsize = fs->bs;
+    out->f_blocks = fs->blocks_count;
+    out->f_bfree = fs->free_blocks;
+    out->f_bavail = fs->free_blocks;
+    out->f_files = fs->inodes_count;
+    out->f_ffree = fs->free_inodes;
+    out->f_namelen = FASTIX_NAME_MAX;
+    out->f_frsize = fs->bs;
+    return 0;
+}
+
 void ext2_destroy(struct vnode *root)
 {
     struct ext2_fs *fs = E(root)->fs;

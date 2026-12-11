@@ -27,4 +27,17 @@
 #define FASTIX_MS_INVALIDATE 2
 #define FASTIX_MS_SYNC       4
 
+/* madvise() advice codes (match musl <sys/mman.h>). */
+#define FASTIX_MADV_NORMAL     0
+#define FASTIX_MADV_RANDOM     1
+#define FASTIX_MADV_SEQUENTIAL 2
+#define FASTIX_MADV_WILLNEED   3
+#define FASTIX_MADV_DONTNEED   4
+#define FASTIX_MADV_FREE       8
+
+/* mremap() flags (match musl <sys/mman.h>). */
+#define FASTIX_MREMAP_MAYMOVE   1u
+#define FASTIX_MREMAP_FIXED     2u
+#define FASTIX_MREMAP_DONTUNMAP 4u
+
 #endif /* FASTIX_MMAN_H */

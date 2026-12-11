@@ -536,6 +536,11 @@ void ext2_free_node(struct vnode *v)
     live_nodes--;
 }
 
+static int ext2_setattr(struct vnode *v)
+{
+    return ext2_iwrite(E(v));
+}
+
 const struct vnode_ops ext2_ops = {
     .lookup = ext2_lookup,
     .create = ext2_create,
@@ -555,6 +560,8 @@ const struct vnode_ops ext2_ops = {
     .sync = ext2_sync,
     .page_mkwrite = ext2_page_mkwrite,
     .sync_fs = ext2_sync_fs,
+    .setattr = ext2_setattr,
+    .statfs = ext2_statfs,
     .free = ext2_free_node,
     .destroy = ext2_destroy,
 };

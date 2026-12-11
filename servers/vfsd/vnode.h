@@ -70,6 +70,10 @@ struct vnode_ops {
     /* Optional, on a filesystem root: writes everything the filesystem keeps in memory
      * (inodes, superblock) and its metadata to the device (sync, syncfs). */
     int (*sync_fs)(struct vnode *root);
+    /* Optional: persists in-memory attribute changes (mode, uid, gid, timestamps). */
+    int (*setattr)(struct vnode *v);
+    /* Optional, on a filesystem root: fills filesystem statistics (statfs/statvfs). */
+    int (*statfs)(struct vnode *root, struct fastix_statfs *out);
     int (*page_charge)(struct vnode *v, int64_t delta); /* +1 on alloc (-ENOSPC), -1 on free */
     void (*free)(struct vnode *v);                      /* last reference gone and no links left */
     void (*destroy)(struct vnode *root);                /* frees a whole unmounted filesystem */

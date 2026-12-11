@@ -8,6 +8,7 @@
 #include <fastix/dev_proto.h>
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
+#include <fastix/sys_abi.h>
 #include <fastix_sys/sys.h>
 #include <libos/mem.h>
 #include <sel4/sel4.h>
@@ -238,6 +239,17 @@ static void urandom_mix(const uint8_t *src, size_t len)
     for (size_t i = 0; i < len; i++) {
         rng_key[(i / 4u) & 7u] ^= ((uint32_t)src[i] << ((i & 3u) * 8u));
     }
+}
+
+int64_t devfs_getrandom(void *dst, size_t len, uint32_t flags)
+{
+    if ((flags & ~(uint32_t)(FASTIX_GRND_NONBLOCK | FASTIX_GRND_RANDOM)) != 0) {
+        return -FASTIX_EINVAL;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    return urandom_read((uint8_t *)dst, len);
 }
 
 /* ---- uart_pl011 (/dev/console) ---- */
@@ -649,6 +661,16 @@ static void d_destroy(struct vnode *root)
     slab_free(&devfs_cache, fs);
 }
 
+static int d_statfs(struct vnode *root, struct fastix_statfs *out)
+{
+    (void)root;
+    out->f_type = FASTIX_DEVFS_MAGIC;
+    out->f_bsize = FASTIX_PAGE_SIZE;
+    out->f_namelen = FASTIX_NAME_MAX;
+    out->f_frsize = FASTIX_PAGE_SIZE;
+    return 0;
+}
+
 static const struct vnode_ops devfs_ops = {
     .lookup = d_lookup,
     .create = d_ro_create,
@@ -666,6 +688,7 @@ static const struct vnode_ops devfs_ops = {
     .readpage = d_readpage,
     .writepage = d_writepage,
     .sync = d_sync,
+    .statfs = d_statfs,
     .free = d_free,
     .destroy = d_destroy,
 };

@@ -17,12 +17,14 @@ timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`,
     `WEXITED`/`WSTOPPED`/`WCONTINUED`/`WNOHANG`/`WNOWAIT`, SIGCHLD `siginfo`),
     `thread_create`, `set_tid_address`, `set_tls`, `getpid`/`getppid`/`gettid`,
     `getpgid`/`setpgid`/`getsid`/`setsid`, `get/set{uid,euid,reuid,resuid,gid,egid,regid,resgid}`,
-    `umask`, `sched_yield`.
+    `umask`, `sched_yield`, `sched_getaffinity`/`setaffinity`, `uname`/`sethostname`/`setdomainname`,
+    `getrlimit`/`setrlimit`/`prlimit64`, `times`, `getrusage`.
   - Memory: `brk`, `mmap` (anonymous and file-backed `MAP_PRIVATE`/`MAP_SHARED`), `munmap`,
-    `mprotect`, `msync`.
+    `mprotect`, `msync`, `madvise`, `mremap`.
   - Signals: `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`, `rt_sigreturn`,
     `sigaltstack`, `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`.
-  - Timers: `clock_gettime`, `nanosleep`, `clock_nanosleep`, `setitimer`/`getitimer` (`ITIMER_REAL`),
+  - Timers: `clock_gettime` (incl. `PROCESS`/`THREAD` CPU time), `clock_getres`, `nanosleep`,
+    `clock_nanosleep`, `setitimer`/`getitimer` (`ITIMER_REAL`),
     `timer_create`/`settime`/`gettime`/`getoverrun`/`delete`.
   - Sync & local IPC: `futex` (`WAIT`/`WAKE`/`REQUEUE`/`CMP_REQUEUE`/`WAIT_BITSET`/`WAKE_BITSET`,
     private & shared), `set_robust_list`/`get_robust_list`, `pipe2`, `eventfd2`, and `read`/`write`
@@ -42,10 +44,12 @@ timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`,
 - **Modules and data structures:**
   - `cspace.c`, `kobj.c` (on the shared `libs/libos/alloc/kalloc.c`), `heap.c`, `frame.c`: two-level
     procd CSpace (65,536 slots), buddy untyped objects, slab heap, pooled refcounted 4 KB frames.
-  - `vmspace.c` (+ `vm_user.c`: checked reads/writes and file-VMA helpers, `fmap.c`: page-cache
-    frame table + `file_map` registry + async file `mmap`/fault/`msync`, `vm_internal.h`):
-    refcounted `vmspace` (shared during `vfork`), VMA/page `rtree`s, lazy `anon_shm` backing for
-    anonymous `MAP_SHARED`, and unified page-cache sharing for `VMA_FILE`.
+  - `vmspace.c` (+ `vm_user.c`: checked reads/writes and file-VMA helpers, `vm_advise.c`: `madvise`/
+    `mremap`, `fmap.c`: page-cache frame table + `file_map` registry + async file `mmap`/fault/
+    `msync`, `vm_internal.h`): refcounted `vmspace` (shared during `vfork`), VMA/page `rtree`s,
+    lazy `anon_shm` backing for anonymous `MAP_SHARED`, and unified page-cache sharing for `VMA_FILE`.
+  - `sys_misc.c`: `uname`/`sethostname`/`setdomainname`, `getrlimit`/`setrlimit`/`prlimit64`,
+    `times`, `getrusage`, `clock_gettime`/`clock_getres`, `sched_getaffinity`/`setaffinity`.
   - `loader.c`, `exec.c`, `images.c`: ELF64 + `#!` loader, System V stack/auxv (`AT_SYSINFO_EHDR`),
     `execve` and `posix_spawn_fast`.
   - `proc.c` (+ `thread.c`: threads; `proc_ids.c`: groups, sessions, credentials; `proc_internal.h`): process table, `struct thread` list, lazy level-2 `THREAD_CNODE`, `fork`/`vfork`,

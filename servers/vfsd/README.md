@@ -14,12 +14,15 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
   serves client calls and pulls `procd` work items.
 - **Client calls** (label = `FASTIX_SYS_*`, Linux argument order, pointers must point into
   the caller's I/O window): `openat`, `close`, `read`, `write`, `pread64`, `pwrite64`, `lseek`,
-  `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`), `fsync`, `fdatasync`, `sync`,
-  `syncfs`, `fstat`, `newfstatat`, `getdents64`, `ftruncate`, `truncate`, `fchmod`, `fchmodat`,
-  `faccessat`, `mkdirat`, `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2`
-  (`RENAME_NOREPLACE`), `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`,
-  `ext2` from a block device such as `/dev/vda`; root only). `read`/`write` on a pipe or eventfd answer `-FASTIX_ESTALEFD` with `MR1` = owner, and
-  the caller retries at `procd`.
+  `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`), `ioctl` (`FIOCLEX`/`FIONCLEX`/
+  `FIONBIO`/`FIONREAD`; `-ENOTTY` for TTY requests until Phase 6), `fsync`, `fdatasync`, `sync`,
+  `syncfs`, `fstat`, `newfstatat`, `statfs`, `fstatfs`, `getdents64`, `ftruncate`, `truncate`,
+  `fchmod`, `fchmodat`, `fchown`, `fchownat`, `utimensat` (incl. `futimens`), `faccessat`,
+  `mkdirat`, `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2` (`RENAME_NOREPLACE`),
+  `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`, `ext2` from a block
+  device such as `/dev/vda`; root only), and `getrandom` (ChaCha20 CSPRNG seeded from `virtio_rng`).
+  `read`/`write` on a pipe or eventfd answer `-FASTIX_ESTALEFD` with `MR1` = owner, and the caller
+  retries at `procd`.
 - **From procd:** work items `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`, `MMAP_OPEN`,
   `MMAP_CLOSE`, `MMAP_FAULT`, and `MSYNC`, pulled with `FASTIX_SRV_VFS_WORK` when `procd` signals.
 - **Downward calls:** to `procd` (Rank 10) for `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`,
@@ -28,8 +31,9 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
   Rank 20 drivers (`uart_pl011`, `virtio_rng`, `virtio_blk` with direct page-cache DMA) from `devfs`.
 - **Files:** `main.c` (loop, boot setup, pcache backend, memory, I/O window checks), `client.c`
   (clients, FD tables, OFDs, exported FD table), `pcache.c` (host-testable unified page cache with
-  per-vnode radix trees, LRU eviction, and dirty writeback), `fs_path.c` / `fs_file.c` (the calls,
-  `fs_exec_load`, `fsync`/`sync`, and `MMAP_*`/`MSYNC` handlers), `namei.c` (path walk), `vnode.c`
+  per-vnode radix trees, LRU eviction, and dirty writeback), `fs_path.c` / `fs_file.c` / `fs_attr.c`
+  (the calls, `fs_exec_load`, `fsync`/`sync`, `ioctl`/`statfs`/`utimensat`/`fchown`/`getrandom`,
+  and `MMAP_*`/`MSYNC` handlers), `namei.c` (path walk), `vnode.c`
   (references, transient vnodes, permissions, mounts), `tmpfs.c` (in-memory filesystem on `pcache`),
   `cpiofs.c` (`newc` CPIO initramfs unpacker), `devfs.c` (`/dev` char/block devices + ChaCha20
   `/dev/urandom` + direct-DMA `/dev/vda`), `procfs.c` (`/proc`), `blkio.h` (sector moves for disk filesystems),

@@ -22,6 +22,7 @@
 #include "reply.h"
 #include "server.h"
 #include "signal.h"
+#include "sys_misc.h"
 #include "timer.h"
 #include "vdso.h"
 #include "server_internal.h"
@@ -113,24 +114,6 @@ static enum outcome sys_wait4(struct call *c)
     }
     c->ret[0] = r < 0 ? (uint64_t)(int64_t)r : child;
     c->ret[1] = (uint64_t)(int64_t)status;
-    c->nret = 2;
-    return OUT_REPLY;
-}
-
-static enum outcome sys_clock_gettime(struct call *c)
-{
-    switch (c->arg[0]) {
-    case FASTIX_CLOCK_MONOTONIC:
-    case FASTIX_CLOCK_BOOTTIME:
-        c->ret[1] = vdso_mono_ns();
-        break;
-    case FASTIX_CLOCK_REALTIME:
-        c->ret[1] = vdso_mono_ns() + vdso_realtime_offset_ns();
-        break;
-    default:
-        c->ret[0] = (uint64_t)-FASTIX_EINVAL;
-        return OUT_REPLY;
-    }
     c->nret = 2;
     return OUT_REPLY;
 }
@@ -540,8 +523,6 @@ static enum outcome handle_syscall(struct call *c)
         c->ret[0] =
             (uint64_t)(int64_t)sig_sys_queueinfo(p, (uint32_t)c->arg[0], (int)c->arg[1], c->arg[2]);
         return OUT_REPLY;
-    case FASTIX_SYS_clock_gettime:
-        return sys_clock_gettime(c);
     case FASTIX_SYS_nanosleep:
         return sys_nanosleep(c, FASTIX_CLOCK_MONOTONIC, 0, c->arg[0], c->arg[1]);
     case FASTIX_SYS_clock_nanosleep:
@@ -591,7 +572,11 @@ static enum outcome handle_syscall(struct call *c)
     case FASTIX_SYS_sched_yield:
         seL4_Yield();
         return OUT_REPLY;
-    default:
+    default: {
+        enum outcome mo = OUT_REPLY;
+        if (sys_misc_dispatch(c, &mo)) {
+            return mo;
+        }
 #ifdef FASTIX_TEST_HOOKS
         if (c->label >= FASTIX_IPC_LABEL_TEST_BASE) {
             return test_hook(c);
@@ -599,6 +584,7 @@ static enum outcome handle_syscall(struct call *c)
 #endif
         c->ret[0] = (uint64_t)-FASTIX_ENOSYS;
         return OUT_REPLY;
+    }
     }
 }
 

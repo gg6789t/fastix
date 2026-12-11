@@ -5,6 +5,7 @@
  * procd owns (pipes, eventfds) is repeated at procd with the caller's own buffers. Each use of
  * the window is a fastix_win_enter/leave section, so no signal handler runs in the middle.
  */
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,6 +13,7 @@
 #include <fastix/config.h>
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
+#include <fastix/time_abi.h>
 #include <fastix/vfs_proto.h>
 #include <fastix_sys/sys.h>
 
@@ -24,6 +26,8 @@ enum arg_kind {
     A_IN,      /* buffer of `next argument` bytes, copied in */
     A_OUT,     /* buffer of `next argument` bytes, result-count bytes copied out */
     A_STAT,    /* struct stat, copied out on success */
+    A_STATFS,  /* struct statfs, copied out on success */
+    A_TIMES2,  /* struct timespec[2] (NULL stays NULL), copied in */
 };
 
 #define KIND_BITS 3u
@@ -41,9 +45,12 @@ static const uint16_t vfs_spec[FASTIX_SYSGRP_NET - FASTIX_SYSGRP_FS] = {
     SPEC(truncate, A_PATH),
     SPEC(fstat, A_VAL, A_STAT),
     SPEC(newfstatat, A_VAL, A_PATH, A_STAT),
+    SPEC(statfs, A_PATH, A_STATFS),
+    SPEC(fstatfs, A_VAL, A_STATFS),
     SPEC(faccessat, A_VAL, A_PATH),
     SPEC(fchmodat, A_VAL, A_PATH),
     SPEC(fchownat, A_VAL, A_PATH),
+    SPEC(utimensat, A_VAL, A_PATH, A_TIMES2),
     SPEC(mkdirat, A_VAL, A_PATH),
     SPEC(mknodat, A_VAL, A_PATH),
     SPEC(unlinkat, A_VAL, A_PATH),
@@ -92,8 +99,23 @@ struct marshal {
 static int64_t marshal_buffer(struct marshal *ms, const uint64_t a[6], unsigned i, unsigned kind)
 {
     uint8_t *data = (uint8_t *)fastix_iowin() + WIN_DATA_OFF;
-    uint64_t len = kind == A_STAT ? sizeof(struct fastix_stat) : a[i + 1];
-    if (kind != A_STAT) {
+    if (kind == A_TIMES2) {
+        if (a[i] == 0) {
+            ms->m[i] = 0;
+            return 0;
+        }
+        __builtin_memcpy(data, (const void *)(uintptr_t)a[i], 2u * sizeof(struct fastix_timespec));
+        ms->m[i] = (uint64_t)(uintptr_t)data;
+        return 0;
+    }
+    bool fixed = kind == A_STAT || kind == A_STATFS;
+    if (fixed && a[i] == 0) {
+        return -FASTIX_EFAULT;
+    }
+    uint64_t len = kind == A_STAT     ? sizeof(struct fastix_stat)
+                   : kind == A_STATFS ? sizeof(struct fastix_statfs)
+                                      : a[i + 1];
+    if (!fixed) {
         len = len < WIN_DATA_MAX ? len : WIN_DATA_MAX; /* a short count, as POSIX allows */
         ms->m[i + 1] = len;
     }
@@ -136,7 +158,7 @@ static void copy_out(const struct marshal *ms, int64_t r)
 {
     const uint8_t *data = (const uint8_t *)fastix_iowin() + WIN_DATA_OFF;
     uint64_t n = 0;
-    if (ms->out == A_STAT && r == 0) {
+    if ((ms->out == A_STAT || ms->out == A_STATFS) && r == 0) {
         n = ms->length;
     } else if (ms->out == A_OUT && r > 0) {
         n = (uint64_t)r < ms->length ? (uint64_t)r : ms->length;
@@ -273,6 +295,61 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
     return r < 0 && done == 0 ? r : (int64_t)done;
 }
 
+static int64_t sys_ioctl(const uint64_t a[6])
+{
+    uint64_t req = a[1];
+    if (req != FASTIX_FIONBIO && req != FASTIX_FIONREAD) {
+        uint64_t m[3] = { a[0], req, 0 };
+        return fastix_vfs(FASTIX_SYS_ioctl, 3, m, NULL);
+    }
+    if (a[2] == 0) {
+        return -FASTIX_EFAULT;
+    }
+    fastix_win_enter();
+    int32_t *w = (int32_t *)fastix_iowin();
+    if (req == FASTIX_FIONBIO) {
+        __builtin_memcpy(w, (const void *)(uintptr_t)a[2], sizeof(*w));
+    }
+    uint64_t m[3] = { a[0], req, (uint64_t)(uintptr_t)w };
+    int64_t r = fastix_vfs(FASTIX_SYS_ioctl, 3, m, NULL);
+    if (r == 0 && req == FASTIX_FIONREAD) {
+        __builtin_memcpy((void *)(uintptr_t)a[2], w, sizeof(*w));
+    }
+    fastix_win_leave();
+    return r;
+}
+
+static int64_t sys_getrandom(const uint64_t a[6])
+{
+    uint8_t *dst = (uint8_t *)(uintptr_t)a[0];
+    uint64_t len = a[1], flags = a[2];
+    if (len != 0 && dst == NULL) {
+        return -FASTIX_EFAULT;
+    }
+    if (len == 0) {
+        uint64_t m[3] = { 0, 0, flags };
+        return fastix_vfs(FASTIX_SYS_getrandom, 3, m, NULL);
+    }
+    uint64_t done = 0;
+    int64_t r = 0;
+    fastix_win_enter();
+    while (done < len) {
+        uint64_t n = len - done < FASTIX_IOWIN_STRIDE ? len - done : FASTIX_IOWIN_STRIDE;
+        uint64_t m[3] = { (uint64_t)(uintptr_t)fastix_iowin(), n, flags };
+        r = fastix_vfs(FASTIX_SYS_getrandom, 3, m, NULL);
+        if (r <= 0) {
+            break;
+        }
+        __builtin_memcpy(dst + done, fastix_iowin(), (size_t)r);
+        done += (uint64_t)r;
+        if ((uint64_t)r < n) {
+            break;
+        }
+    }
+    fastix_win_leave();
+    return r < 0 && done == 0 ? r : (int64_t)done;
+}
+
 int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
 {
     switch (nr) {
@@ -285,6 +362,10 @@ int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
     case FASTIX_SYS_preadv:
     case FASTIX_SYS_pwritev:
         return vec_rw(nr, a);
+    case FASTIX_SYS_ioctl:
+        return sys_ioctl(a);
+    case FASTIX_SYS_getrandom:
+        return sys_getrandom(a);
     default:
         break;
     }

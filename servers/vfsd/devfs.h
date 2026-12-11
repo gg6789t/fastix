@@ -18,4 +18,7 @@ LIBOS_MUST_CHECK int devfs_new(const struct cred *cr, struct vnode **root);
 /* Fills *io for block device vnode `v` (direct page-cache DMA). -ENOTBLK if `v` is no disk. */
 LIBOS_MUST_CHECK int devfs_blk_io(struct vnode *v, struct blk_io *io);
 
+/* Fills `len` cryptographically random bytes for getrandom(2) (Rank 30 -> Rank 20). */
+int64_t devfs_getrandom(void *dst, size_t len, uint32_t flags);
+
 #endif /* VFSD_DEVFS_H */

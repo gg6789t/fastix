@@ -242,7 +242,7 @@ int64_t fs_chmod_vnode(struct vnode *v, const struct cred *cr, uint64_t mode)
     }
     v->mode = (v->mode & FASTIX_S_IFMT) | m;
     vfs_now(&v->ctime);
-    return 0;
+    return v->ops->setattr != NULL ? v->ops->setattr(v) : 0;
 }
 
 int64_t fs_fchmod(struct client *c, const uint64_t a[6])

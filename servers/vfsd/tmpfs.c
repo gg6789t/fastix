@@ -416,6 +416,20 @@ static void t_destroy(struct vnode *root)
     slab_free(&fs_cache, fs);
 }
 
+static int t_statfs(struct vnode *root, struct fastix_statfs *out)
+{
+    const struct tmpfs *fs = T(root)->fs;
+    uint64_t avail = fs->max_pages > fs->pages ? fs->max_pages - fs->pages : 0;
+    out->f_type = FASTIX_TMPFS_MAGIC;
+    out->f_bsize = PAGE;
+    out->f_blocks = fs->max_pages;
+    out->f_bfree = avail;
+    out->f_bavail = avail;
+    out->f_namelen = FASTIX_NAME_MAX;
+    out->f_frsize = PAGE;
+    return 0;
+}
+
 static const struct vnode_ops tmpfs_ops = {
     .lookup = t_lookup,
     .create = t_create,
@@ -430,6 +444,7 @@ static const struct vnode_ops tmpfs_ops = {
     .truncate = t_truncate,
     .readlink = t_readlink,
     .readdir = t_readdir,
+    .statfs = t_statfs,
     .page_charge = t_page_charge,
     .free = t_free,
     .destroy = t_destroy,

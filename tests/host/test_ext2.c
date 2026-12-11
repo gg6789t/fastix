@@ -598,6 +598,35 @@ static void t_fuzz(unsigned seed)
     CHECK(pcache_stats().live_pages == 0);
 }
 
+static void t_statfs_setattr(unsigned k)
+{
+    cur_seed = 7500u + k;
+    struct vnode *root = fresh(&img[k], false);
+    CHECK(root->ops->statfs != NULL && root->ops->setattr != NULL);
+    struct fastix_statfs sf1 = { 0 }, sf2 = { 0 };
+    CHECK(root->ops->statfs(root, &sf1) == 0);
+    CHECK(sf1.f_type == FASTIX_EXT2_SUPER_MAGIC && sf1.f_bsize == block_sizes[k] &&
+          sf1.f_blocks > 0 && sf1.f_bfree > 0 && sf1.f_files > 0 && sf1.f_ffree > 0);
+    struct vnode *f = NULL;
+    CHECK(path_create(root, "meta", FASTIX_S_IFREG | 0644u, NULL, &f) == 0);
+    CHECK(f->ops->write(f, 0, "hello", 5) == 5);
+    f->uid = 1234u;
+    f->gid = 5678u;
+    f->mode = FASTIX_S_IFREG | 0750u;
+    f->atime.tv_sec = 1711111111;
+    f->mtime.tv_sec = 1722222222;
+    CHECK(f->ops->setattr(f) == 0);
+    CHECK(root->ops->statfs(root, &sf2) == 0 && sf2.f_ffree == sf1.f_ffree - 1u &&
+          sf2.f_bfree < sf1.f_bfree);
+    vnode_put(f);
+    root = remount(root, true, false);
+    CHECK(path_lookup(root, "meta", &f) == 0);
+    CHECK(f->uid == 1234u && f->gid == 5678u && (f->mode & 07777u) == 0750u &&
+          f->atime.tv_sec == 1711111111 && f->mtime.tv_sec == 1722222222);
+    vnode_put(f);
+    finish(root, true);
+}
+
 int main(void)
 {
     host_pcache_init();
@@ -611,6 +640,7 @@ int main(void)
         t_populated(k);
         t_huge(k);
         t_mkwrite(k);
+        t_statfs_setattr(k);
     }
     t_links();
     t_dirs();

@@ -19,9 +19,6 @@
 const uint64_t fastix_vdso_sigreturn_pc = FASTIX_VDSO_CODE_ADDR + FASTIX_VDSO_SIGRETURN_OFF;
 _Static_assert(ARCH_SEL4_SYS_CALL == (int)seL4_SysCall, "ARCH_SEL4_SYS_CALL mismatch");
 
-/* Linux clock ids served from the VDSO page besides REALTIME, MONOTONIC and BOOTTIME. */
-enum { CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6 };
-
 #define NS_PER_SEC 1000000000ULL
 
 /* A consistent copy of the procinfo page (procd updates it under a sequence counter). */
@@ -66,21 +63,31 @@ static int64_t local_id(uint32_t nr)
     }
 }
 
-/* clock_gettime(clock, ts) for the clocks the VDSO page can answer; others are -EINVAL. */
+/* clock_gettime(clock, ts): VDSO clocks stay zero-IPC; CPU-time clocks query procd. */
 static int64_t local_clock_gettime(uint64_t clock, uint64_t ts_addr)
 {
     uint64_t ns;
     switch (clock) {
     case FASTIX_CLOCK_REALTIME:
-    case CLOCK_REALTIME_COARSE:
+    case FASTIX_CLOCK_REALTIME_COARSE:
         ns = fastix_clock_realtime_ns();
         break;
     case FASTIX_CLOCK_MONOTONIC:
     case FASTIX_CLOCK_BOOTTIME:
-    case CLOCK_MONOTONIC_RAW:
-    case CLOCK_MONOTONIC_COARSE:
+    case FASTIX_CLOCK_MONOTONIC_RAW:
+    case FASTIX_CLOCK_MONOTONIC_COARSE:
         ns = fastix_clock_mono_ns();
         break;
+    case FASTIX_CLOCK_PROCESS_CPUTIME_ID:
+    case FASTIX_CLOCK_THREAD_CPUTIME_ID: {
+        uint64_t more[FASTIX_CALL_MORE];
+        int64_t r = fastix_call(FASTIX_SYS_clock_gettime, 1, &clock, more);
+        if (r < 0) {
+            return r;
+        }
+        ns = more[0];
+        break;
+    }
     default:
         return -FASTIX_EINVAL;
     }
@@ -99,6 +106,11 @@ static bool is_local_id(uint32_t nr)
            nr == FASTIX_SYS_geteuid || nr == FASTIX_SYS_getgid || nr == FASTIX_SYS_getegid;
 }
 
+static bool is_vfs_nr(uint32_t nr)
+{
+    return (nr >= FASTIX_SYSGRP_FS && nr < FASTIX_SYSGRP_NET) || nr == FASTIX_SYS_getrandom;
+}
+
 int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
 {
     if (is_local_id(nr)) {
@@ -107,7 +119,7 @@ int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
     if (nr == FASTIX_SYS_clock_gettime) {
         return local_clock_gettime(a[0], a[1]);
     }
-    if (nr >= FASTIX_SYSGRP_FS && nr < FASTIX_SYSGRP_NET) {
+    if (is_vfs_nr(nr)) {
         return sys_vfs_call(nr, a);
     }
     if ((nr >= FASTIX_SYSGRP_NET && nr < FASTIX_SYSGRP_SYS) || nr >= FASTIX_SYSGRP_END) {
@@ -146,7 +158,7 @@ int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_pl
         plan->mr[3] = 0;
         return 1;
     }
-    if (nr >= FASTIX_SYSGRP_FS && nr < FASTIX_SYSGRP_NET) {
+    if (is_vfs_nr(nr)) {
         *done_res = sys_vfs_call(nr, a);
         return 0;
     }
