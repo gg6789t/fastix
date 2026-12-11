@@ -177,13 +177,23 @@ def check_readmes(errors):
             errors.append(f"servers/{name}/README.md is missing (AGENTS.md 2.1 rule 9)")
 
 
-def check_third_party(errors):
+def check_third_party(errors, report):
     status = git("submodule", "status", "--recursive")
     for line in status.splitlines():
         if line.startswith("+"):
             errors.append(f"third_party moved off its pinned commit: {line.split()[1]}")
+    # A submodule added since HEAD (an owner-approved new pin) is not an edit.
+    pins = git("config", "-f", ".gitmodules", "--get-regexp", r"\.path$").split()[1::2]
+    added = git("diff", "--cached", "--name-only", "--diff-filter=A", "HEAD", "--",
+                "third_party").split()
     for path in git("diff", "--name-only", "HEAD", "--", "third_party").split():
+        if path in added and path in pins and git("ls-files", "-s", path).startswith("160000"):
+            report.append(f"  new third_party pin: {path} (not yet committed)")
+            continue
         errors.append(f"{path}: third_party/ was edited (never edit upstream code)")
+    for path in pins:
+        if git("-C", path, "status", "--porcelain").strip():
+            errors.append(f"{path}: files changed inside the submodule (never edit upstream code)")
 
 
 def check_progress(base, errors):
@@ -274,7 +284,7 @@ def main():
     check_fastix_defines(allow, errors)
     check_todo(errors)
     check_readmes(errors)
-    check_third_party(errors)
+    check_third_party(errors, report)
     check_progress(args.base, errors)
     if args.build:
         check_sizes(args.build, errors, report)

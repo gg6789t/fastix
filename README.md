@@ -4,10 +4,11 @@
 [seL4](https://sel4.systems) microkernel, written in C. The idea is something like QNX, but open
 source: a tiny kernel, with everything else in small isolated programs called servers.
 
-> **Status: early development.** Phases 0–3 and Phase 4A–4D (isolated drivers, `vfsd` with
-> `tmpfs`, `cpiofs` initramfs, `devfs`, `procfs`, and file-backed `execve`) are done. Fastix boots
-> in QEMU and runs automated test suites; there is no disk filesystem, shell, or libc yet. See
-> [`PROGRESS.md`](PROGRESS.md).
+> **Status: early development.** Phases 0–4 are done: isolated drivers, `vfsd` with `tmpfs`,
+> `cpiofs` initramfs, `devfs`, `procfs`, file-backed `execve`, a unified page cache with
+> file-backed `mmap`, and read/write `ext2` on `virtio_blk`. Fastix boots in QEMU and runs
+> automated test suites. Phase 5 (musl) has started: the toolchain builds (5A), but programs
+> built with it cannot run yet, and there is no shell yet. See [`PROGRESS.md`](PROGRESS.md).
 
 ## Goals
 
@@ -27,12 +28,14 @@ The full design and roadmap is in [`AGENTS.md`](AGENTS.md).
 | 1 | Untyped/capability allocators, isolated processes, IPC, zero-leak teardown | Done |
 | 2 | Virtual memory (`mmap`, copy-on-write, demand paging), ELF + PIE loader, VDSO clock | Done |
 | 3 | `execve`, `vfork`/`posix_spawn`, signals, timers, threads, futex, pipes, `eventfd` | Done |
-| 4 | `devd` + isolated drivers (4A–4B), `vfsd` + `tmpfs` (4C), `cpiofs`/`devfs`/`procfs` + file-backed `execve` (4D), page cache + `ext2` (4E–4F) | In progress (4A–4D done) |
-| 5–10 | musl libc, shell + userland (toybox, dash), networking, SMP, x86_64, tuning | Planned |
+| 4 | `devd` + isolated drivers (4A–4B), `vfsd` + `tmpfs` (4C), `cpiofs`/`devfs`/`procfs` + file-backed `execve` (4D), page cache + `ext2` (4E–4F) | Done |
+| 5 | musl libc + `fastix-cc` (5A toolchain done; system calls, threads, `libc-test` next) | In progress |
+| 6–10 | Shell + userland (toybox, dash), networking, SMP, x86_64, tuning | Planned |
 
-Everything is tested automatically: 12 host unit-test programs (randomized, run under
-AddressSanitizer and UndefinedBehaviorSanitizer) and 55 behavioural tests that boot Fastix
-headless in QEMU.
+Everything is tested automatically: 14 host unit-test programs (randomized, run under
+AddressSanitizer and UndefinedBehaviorSanitizer) and 86 behavioural tests that boot Fastix
+headless in QEMU (5 boots, including `ext2` disk images checked again after each reboot).
+`tools/check.sh` runs all of it.
 
 ## Architecture
 
@@ -43,8 +46,8 @@ headless in QEMU.
          signals, timers, futex, pipes                       [done]
  devd    device manager & supervisor + isolated drivers
          (uart_pl011, rtc_pl031, virtio_rng, virtio_blk)     [done]
- vfsd    files: FD tables, paths, mounts, tmpfs, cpiofs,
-         devfs, procfs                                       [done]
+ vfsd    files: FD tables, paths, mounts, page cache,
+         tmpfs, cpiofs, devfs, procfs, ext2                  [done]
  ttyd, netd                                                  [planned]
  ─────────────────────────────────────────────────────────────────────
  seL4 microkernel 17.0.0 (MCS, AArch64), unmodified
@@ -63,10 +66,13 @@ cd fastix
 tools/build.sh                                   # builds build/fastix-image.elf
 tools/test_host.sh                               # host unit tests (ASan + UBSan)
 cd build && python3 ../tests/run_qemu_tests.py   # boots Fastix in QEMU and runs all tests
+tools/check.sh                                   # the full gate: clean build, rules, all tests
 ```
 
 `tools/build.sh` creates a Python virtual environment with seL4's build dependencies
-(`tools/requirements.txt`). GNU `cpio` is required; macOS's built-in `cpio` will not work.
+(`tools/requirements.txt`). The first build also fetches compiler-rt's builtins (2.6 MB, pinned)
+into `.deps/` and builds musl; `build/bin/fastix-cc` then compiles C programs for Fastix. GNU
+`cpio` is required; macOS's built-in `cpio` will not work.
 
 ## Repository layout
 
@@ -75,14 +81,15 @@ cd build && python3 ../tests/run_qemu_tests.py   # boots Fastix in QEMU and runs
 | `include/fastix/` | Shared ABI and constants (syscalls, memory layout, errno, signals, driver protocols) |
 | `servers/procd/` | The process manager and root task ([README](servers/procd/README.md)) |
 | `servers/devd/` | Device manager, DTB parser, and isolated driver supervisor ([README](servers/devd/README.md)) |
-| `servers/vfsd/` | The file server: FD tables, path walk, mounts, tmpfs ([README](servers/vfsd/README.md)) |
+| `servers/vfsd/` | The file server: FD tables, path walk, mounts, page cache, tmpfs, ext2 ([README](servers/vfsd/README.md)) |
 | `drivers/` | Isolated hardware drivers (`uart_pl011`, `rtc_pl031`, `virtio_rng`, `virtio_blk`, `fault_test`) |
 | `libs/libos/` | Small freestanding library for servers (allocators, trees, hash/radix, ELF reader, rings) |
 | `libs/libdriver/` | Shared driver SDK (FDT/DTB parser, MMIO, DMA, IRQ, VirtIO-MMIO) |
+| `libc/` | musl + compiler-rt build into `build/sysroot` and the `fastix-cc` compiler command ([README](libc/README.md)) |
 | `libs/libfastix_sys/` | User-side syscall and VDSO helpers (musl builds on this later) |
 | `arch/aarch64/` | CPU-specific code |
 | `tests/` | Host unit tests and QEMU test programs |
-| `third_party/` | seL4, seL4_tools, util_libs (pinned git submodules, unmodified) |
+| `third_party/` | seL4, seL4_tools, util_libs, musl (pinned git submodules, unmodified) |
 | `docs/adr/` | Design decision records |
 
 ## Contributing

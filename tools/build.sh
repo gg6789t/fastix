@@ -30,6 +30,7 @@ cpio --version 2>/dev/null | grep -q GNU || { echo "build.sh: GNU cpio not found
 if [ ! -f "$root/third_party/seL4/CMakeLists.txt" ]; then
     git -C "$root" submodule update --init
 fi
+"$root/tools/fetch_compiler_rt.sh"
 if [ ! -x "$root/.venv/bin/python3" ]; then
     python3 -m venv "$root/.venv"
     "$root/.venv/bin/pip" install -q --disable-pip-version-check -r "$root/tools/requirements.txt"

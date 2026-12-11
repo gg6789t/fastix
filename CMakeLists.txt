@@ -43,7 +43,7 @@ set(FASTIX_STRICT_FLAGS
 
 # Read a constant from the single-source headers (AGENTS.md rule 2).
 function(fastix_header_value header name out)
-    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/fastix/${header}" line
+    file(STRINGS "${CMAKE_SOURCE_DIR}/include/fastix/${header}" line
          REGEX "^#define ${name} ")
     string(REGEX MATCH "0x[0-9A-Fa-f]+|[0-9]+" value "${line}")
     if(value STREQUAL "")
@@ -158,6 +158,10 @@ target_link_options(hello_pie PRIVATE ${TEST_LINK_FLAGS} -Wl,-pie -Wl,--no-dynam
 fastix_test_program(exec_helper tests/vm/exec_helper.c)
 target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
     -Wl,--image-base=${FASTIX_EXEC_BASE})
+
+# --- the C toolchain for user programs: musl + compiler-rt + fastix-cc (Phase 5) ---
+add_subdirectory(libc)
+fastix_libc_program(libc_hello tests/libc/libc_hello.c)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")
