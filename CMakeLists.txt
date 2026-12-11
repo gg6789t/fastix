@@ -162,7 +162,8 @@ target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
 
 # --- the C toolchain for user programs: musl + compiler-rt + fastix-cc (Phase 5) ---
 # libfastix_sys.a: the system call router musl calls (docs/adr/0008-syscall-bridge.md).
-add_library(fastix_sys STATIC libs/libfastix_sys/syscall.c libs/libfastix_sys/vfs_call.c)
+add_library(fastix_sys STATIC libs/libfastix_sys/syscall.c libs/libfastix_sys/vfs_call.c
+            arch/aarch64/fastix_sys_leaf.S)
 fastix_sel4_target(fastix_sys)
 target_include_directories(fastix_sys PRIVATE libs/libfastix_sys/include)
 set_target_properties(fastix_sys PROPERTIES
@@ -171,7 +172,9 @@ add_subdirectory(libc)
 fastix_libc_program(libc_hello tests/libc/libc_hello.c)
 fastix_libc_program(libc_basic tests/libc/libc_basic.c)
 fastix_libc_program(libc_sigwin tests/libc/libc_sigwin.c)
-set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin)
+fastix_libc_program(libc_pthread tests/libc/libc_pthread.c)
+fastix_libc_program(libc_spawn tests/libc/libc_spawn.c)
+set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin libc_pthread libc_spawn)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")

@@ -295,6 +295,9 @@ bool sig_on_altstack(const struct thread *t, uint64_t sp)
     return sp >= t->altstack.ss_sp && sp < t->altstack.ss_sp + t->altstack.ss_size;
 }
 
+/* Single-threaded procd scratch so 4.7 KB signal frames never sit on procd's stack. */
+static struct fastix_sigframe sigframe_buf;
+
 /* Pushes a signal frame onto `t`'s user stack and resumes `t` into the VDSO entry trampoline. */
 static bool push_sigframe_and_run(struct thread *t, int sig, const struct fastix_siginfo *info,
                                   const seL4_UserContext *saved_regs, uint64_t restore_mask)
@@ -308,33 +311,36 @@ static bool push_sigframe_and_run(struct thread *t, int sig, const struct fastix
     bool use_alt =
         (flags & FASTIX_SA_ONSTACK) && !(t->altstack.ss_flags & FASTIX_SS_DISABLE) && !already_alt;
     uint64_t top_sp = use_alt ? (t->altstack.ss_sp + t->altstack.ss_size) : saved_regs->sp;
-    if (top_sp < sizeof(struct fastix_sigframe) + 16) {
+    if (top_sp < sizeof(sigframe_buf) + 16) {
         return false;
     }
-    uint64_t frame_sp = (top_sp - sizeof(struct fastix_sigframe)) & ~15ULL;
+    uint64_t frame_sp = (top_sp - sizeof(sigframe_buf)) & ~15ULL;
 
-    struct fastix_sigframe frame = { 0 };
-    frame.magic = FASTIX_SIGFRAME_MAGIC;
-    frame.handler = handler;
-    frame.procd_ep = fastix_cptr_thread_ep(t->tid_slot);
-    frame.saved_on_altstack = already_alt ? 1 : 0;
-    frame.info = *info;
-    frame.uc.uc_stack = t->altstack;
-    frame.uc.uc_sigmask = restore_mask;
-    arch_regs_to_sigctx(saved_regs, &frame.uc.uc_mcontext);
-    frame.uc.uc_mcontext.fault_addr = info->si_addr;
+    memset(&sigframe_buf, 0, sizeof(sigframe_buf));
+    sigframe_buf.magic = FASTIX_SIGFRAME_MAGIC;
+    sigframe_buf.handler = handler;
+    sigframe_buf.procd_ep = fastix_cptr_thread_ep(t->tid_slot);
+    sigframe_buf.saved_on_altstack = already_alt ? 1 : 0;
+    sigframe_buf.tls = arch_regs_get_tls(saved_regs);
+    sigframe_buf.info = *info;
+    sigframe_buf.uc.uc_stack = t->altstack;
+    sigframe_buf.uc.uc_sigmask[0] = restore_mask;
+    arch_regs_to_sigctx(saved_regs, &sigframe_buf.uc.uc_mcontext);
+    if (sig == FASTIX_SIGSEGV || sig == FASTIX_SIGBUS || sig == FASTIX_SIGILL ||
+        sig == FASTIX_SIGFPE || sig == FASTIX_SIGTRAP) {
+        sigframe_buf.uc.uc_mcontext.fault_addr = info->si_addr;
+    }
+    sigframe_buf.uc.uc_mcontext.fpu.magic = FASTIX_FPSIMD_MAGIC;
+    sigframe_buf.uc.uc_mcontext.fpu.size = sizeof(struct fastix_fpu_state);
 
-    if (vms_write_user(p->vs, frame_sp, &frame, sizeof(frame)) != 0) {
+    if (vms_write_user(p->vs, frame_sp, &sigframe_buf, sizeof(sigframe_buf)) != 0) {
         return false; /* stack overflow: caller kills process with SIGSEGV */
     }
-
     if (flags & FASTIX_SA_RESETHAND) {
         sa->handler = FASTIX_SIG_DFL;
     }
-    uint64_t new_mask = t->sigmask | sa->mask;
-    if (!(flags & FASTIX_SA_NODEFER)) {
-        new_mask |= fastix_sig_bit(sig);
-    }
+    uint64_t new_mask =
+        t->sigmask | sa->mask | ((flags & FASTIX_SA_NODEFER) ? 0 : fastix_sig_bit(sig));
     t->sigmask = new_mask & ~UNCATCHABLE_MASK;
 
     seL4_UserContext next = *saved_regs;
@@ -397,8 +403,8 @@ bool sig_deliver_pending(struct thread *t, const seL4_UserContext *base_regs)
 /* True if the syscall `t` is parked in is restartable under SA_RESTART. */
 static bool park_is_restartable(enum park_kind kind)
 {
-    return kind == PARK_WAIT4 || kind == PARK_PIPE_READ || kind == PARK_PIPE_WRITE ||
-           kind == PARK_EFD_READ || kind == PARK_EFD_WRITE;
+    return kind == PARK_WAIT4 || kind == PARK_WAITID || kind == PARK_PIPE_READ ||
+           kind == PARK_PIPE_WRITE || kind == PARK_EFD_READ || kind == PARK_EFD_WRITE;
 }
 
 int sig_take_waited(struct thread *t, uint64_t set, uint64_t info_u)

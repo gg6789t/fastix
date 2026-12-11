@@ -105,4 +105,8 @@ void run_libc_tests(void)
               "libc_basic: 26 checks, 0 failed\n");
     t_program("musl_signal_handler_file_calls_never_clobber_window_zero_leak", "/bin/libc_sigwin",
               "libc_sigwin: ok\n");
+    t_program("musl_pthreads_sync_detached_cancel_synccall_mtfork_zero_leak", "/bin/libc_pthread",
+              "libc_pthread: 0 failed\n");
+    t_program("musl_vfork_posix_spawn_siginfo_ucontext_waitid_zero_leak", "/bin/libc_spawn",
+              "libc_spawn: 0 failed\n");
 }

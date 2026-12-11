@@ -9,6 +9,7 @@
 
 /* thread_create flags (subset of Linux clone flags used by musl __clone) */
 #define FASTIX_CLONE_SETTLS         0x00080000u
+#define FASTIX_CLONE_PARENT_SETTID  0x00100000u
 #define FASTIX_CLONE_CHILD_CLEARTID 0x00200000u
 #define FASTIX_CLONE_CHILD_SETTID   0x01000000u
 

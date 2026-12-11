@@ -224,7 +224,7 @@ void proc_exit(struct proc *p, int status);
 /* Creates a new thread inside `caller->proc`. Returns 0 and new tid in *tid_out, or -errno. */
 LIBOS_MUST_CHECK int proc_thread_create(struct thread *caller, uint64_t entry, uint64_t stack,
                                         uint64_t arg, uint64_t tls, uint64_t ctid_ptr,
-                                        uint32_t flags, uint32_t *tid_out);
+                                        uint32_t flags, uint64_t ptid_ptr, uint32_t *tid_out);
 
 /* Exits only thread `t` (runs robust list & clear_child_tid; exits process if last thread). */
 void proc_thread_exit(struct thread *t, int code);

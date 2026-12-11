@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <arch/sel4_sysno.h>
 #include <fastix/abi.h>
 #include <fastix/errno.h>
 #include <fastix/time_abi.h>
@@ -13,6 +14,10 @@
 #include <fastix_sys/syscall.h>
 
 #include "sys_internal.h"
+
+/* Used by fastix_sigreturn_raw in arch/aarch64/fastix_sys_leaf.S. */
+const uint64_t fastix_vdso_sigreturn_pc = FASTIX_VDSO_CODE_ADDR + FASTIX_VDSO_SIGRETURN_OFF;
+_Static_assert(ARCH_SEL4_SYS_CALL == (int)seL4_SysCall, "ARCH_SEL4_SYS_CALL mismatch");
 
 /* Linux clock ids served from the VDSO page besides REALTIME, MONOTONIC and BOOTTIME. */
 enum { CLOCK_MONOTONIC_RAW = 4, CLOCK_REALTIME_COARSE = 5, CLOCK_MONOTONIC_COARSE = 6 };
@@ -109,4 +114,50 @@ int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
         return -FASTIX_ENOSYS; /* sockets come with netd (Phase 7) */
     }
     return fastix_call(nr, 6, a, NULL);
+}
+
+int64_t fastix_thread_create(uint64_t entry, uint64_t stack, uint64_t arg, uint64_t tls,
+                             uint64_t ctid, uint32_t flags, uint64_t ptid)
+{
+    uint64_t a[7] = { entry, stack, arg, tls, ctid, flags, ptid };
+    return fastix_call(FASTIX_SYS_thread_create, 7, a, NULL);
+}
+
+int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_plan *plan,
+                           int64_t *done_res)
+{
+    if (is_local_id(nr) || nr == FASTIX_SYS_clock_gettime ||
+        (nr >= FASTIX_SYSGRP_NET && nr < FASTIX_SYSGRP_SYS) || nr >= FASTIX_SYSGRP_END) {
+        *done_res = fastix_syscall(nr, a);
+        return 0;
+    }
+    if (nr == FASTIX_SYS_read || nr == FASTIX_SYS_write) {
+        int procd_fd = 0;
+        int64_t r = sys_vfs_try_rw(nr, (int32_t)a[0], (void *)(uintptr_t)a[1], a[2], &procd_fd);
+        if (!procd_fd) {
+            *done_res = r;
+            return 0;
+        }
+        plan->ep = fastix_procd_ep();
+        plan->msginfo = seL4_MessageInfo_new(nr, 0, 0, 3).words[0];
+        plan->mr[0] = a[0];
+        plan->mr[1] = a[1];
+        plan->mr[2] = a[2];
+        plan->mr[3] = 0;
+        return 1;
+    }
+    if (nr >= FASTIX_SYSGRP_FS && nr < FASTIX_SYSGRP_NET) {
+        *done_res = sys_vfs_call(nr, a);
+        return 0;
+    }
+    seL4_IPCBuffer *buf = fastix_ipcbuf();
+    buf->msg[4] = a[4];
+    buf->msg[5] = a[5];
+    plan->ep = fastix_procd_ep();
+    plan->msginfo = seL4_MessageInfo_new(nr, 0, 0, 6).words[0];
+    plan->mr[0] = a[0];
+    plan->mr[1] = a[1];
+    plan->mr[2] = a[2];
+    plan->mr[3] = a[3];
+    return 1;
 }

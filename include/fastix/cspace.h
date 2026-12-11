@@ -5,7 +5,9 @@
 #ifndef FASTIX_CSPACE_H
 #define FASTIX_CSPACE_H
 
+#ifndef __ASSEMBLER__
 #include <stdint.h>
+#endif
 
 /* Root CNode of every process: 2^6 = 64 slots. Never resized. */
 #define FASTIX_ROOT_CNODE_BITS 6
@@ -34,6 +36,7 @@
 #define FASTIX_THREAD_CNODE_BITS 11                       /* 2 slots per thread x 1024 threads */
 #define FASTIX_CSPACE_L2_BITS    FASTIX_THREAD_CNODE_BITS /* max level-2 depth */
 
+#ifndef __ASSEMBLER__
 /*
  * Two-level user CSpace CPtr helpers (AGENTS.md 5.4).
  * The root CNode (6 bits) uses guard = 64 - 6 - 11 = 47 zero bits, so:
@@ -114,5 +117,6 @@ static inline uint32_t fastix_badge_gen(uint64_t badge)
 {
     return (uint32_t)badge & FASTIX_BADGE_GEN_MASK;
 }
+#endif /* !__ASSEMBLER__ */
 
 #endif /* FASTIX_CSPACE_H */

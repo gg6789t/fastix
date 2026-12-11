@@ -1,6 +1,7 @@
 // syscall_cp.s (Fastix) - replaces musl's: a cancellation-point system call.
-// Checks the cancel flag, then tail-calls __fastix_syscall instead of "svc 0".
-// A cancel that arrives while the call is blocked waits until it returns (Phase 5C).
+// Prepares the call first, pops its own stack frame, then checks self->cancel and issues
+// the procd seL4_Call directly inside [__cp_begin, __cp_end). That way musl's SIGCANCEL
+// handler sees PC in [__cp_begin, __cp_end) and redirects to __cp_cancel with intact SP/LR.
 // __syscall_cp_asm(&self->cancel, nr, u, v, w, x, y, z)
 
 .global __cp_begin
@@ -10,22 +11,59 @@
 .global __cp_cancel
 .hidden __cp_cancel
 .hidden __cancel
-.hidden __fastix_syscall
+.hidden __fastix_cp_prep
 .global __syscall_cp_asm
 .hidden __syscall_cp_asm
-.type __syscall_cp_asm,%function
+.type   __syscall_cp_asm,%function
 __syscall_cp_asm:
-__cp_begin:
-	ldr w0,[x0]
-	cbnz w0,__cp_cancel
+	ldr w9,[x0]
+	cbnz w9,__cp_cancel
+
+	// Stack frame (128B, 16-byte aligned):
+	//   [sp,#0]  x29, x30    [sp,#16] &self->cancel    [sp,#24] done_res
+	//   [sp,#32] args[0..5]  [sp,#80] struct fastix_cp_plan (48B)
+	stp x29,x30,[sp,#-128]!
+	str x0,[sp,#16]
+	stp x2,x3,[sp,#32]
+	stp x4,x5,[sp,#48]
+	stp x6,x7,[sp,#64]
+
 	mov x0,x1
-	mov x1,x2
-	mov x2,x3
-	mov x3,x4
-	mov x4,x5
-	mov x5,x6
-	mov x6,x7
-	b __fastix_syscall
+	add x1,sp,#32
+	add x2,sp,#80
+	add x3,sp,#24
+	bl __fastix_cp_prep
+	cbnz w0,.Lprocd_cp
+
+	ldr x0,[sp,#24]
+	ldp x29,x30,[sp],#128
+	ret
+
+.Lprocd_cp:
+	// Move plan + &self->cancel into caller-saved regs preserved by seL4_Call, then pop frame.
+	ldr x9,[sp,#16]
+	ldp x11,x12,[sp,#80]
+	ldp x13,x14,[sp,#96]
+	ldp x15,x16,[sp,#112]
+	ldp x29,x30,[sp],#128
+
+.Lprocd_retry:
+	mov x0,x11
+	mov x1,x12
+	mov x2,x13
+	mov x3,x14
+	mov x4,x15
+	mov x5,x16
+	mov x6,#0
+	mov x7,#-1
+__cp_begin:
+	ldr w10,[x9]
+	cbnz w10,__cp_cancel
+	svc #0
 __cp_end:
+	mov x0,x2
+	cmn x0,#4094
+	b.eq .Lprocd_retry
+	ret
 __cp_cancel:
 	b __cancel

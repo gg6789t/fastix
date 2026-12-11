@@ -5,6 +5,12 @@
 #ifndef FASTIX_ABI_H
 #define FASTIX_ABI_H
 
+/* seL4_MessageInfo words for stackless leaf-assembly calls (checked below against enum). */
+#define FASTIX_EXIT_MSGINFO   ((0 << 12) | 1)  /* FASTIX_SYS_exit, length=1 */
+#define FASTIX_VFORK_MSGINFO  ((3 << 12) | 0)  /* FASTIX_SYS_vfork, length=0 */
+#define FASTIX_MUNMAP_MSGINFO ((66 << 12) | 2) /* FASTIX_SYS_munmap, length=2 */
+
+#ifndef __ASSEMBLER__
 #include <stdint.h>
 
 /* IPC message layout. The seL4 message label carries the op code. */
@@ -316,5 +322,9 @@ _Static_assert(FASTIX_SYS_arch_prctl < FASTIX_SYSGRP_END, "sys group overflow");
 _Static_assert(FASTIX_SYSGRP_END <= FASTIX_IPC_LABEL_TEST_BASE, "syscalls overlap test labels");
 _Static_assert(FASTIX_IPC_LABEL_TEST_BASE < (1 << FASTIX_IPC_LABEL_BITS),
                "test labels exceed label bits");
+_Static_assert(((FASTIX_SYS_exit << 12) | 1) == FASTIX_EXIT_MSGINFO, "FASTIX_EXIT_MSGINFO");
+_Static_assert(((FASTIX_SYS_vfork << 12) | 0) == FASTIX_VFORK_MSGINFO, "FASTIX_VFORK_MSGINFO");
+_Static_assert(((FASTIX_SYS_munmap << 12) | 2) == FASTIX_MUNMAP_MSGINFO, "FASTIX_MUNMAP_MSGINFO");
+#endif /* !__ASSEMBLER__ */
 
 #endif /* FASTIX_ABI_H */

@@ -80,19 +80,78 @@ static int ensure_thread_cnode(struct proc *p)
     return err;
 }
 
+/* Writes optional ptid/ctid pointers before start, links `t` into `p`, and starts it. */
+static int finish_thread_create(struct proc *p, struct thread *t, uint64_t entry, uint64_t stack,
+                                uint64_t arg, uint64_t tls, uint64_t ctid_ptr, uint32_t flags,
+                                uint64_t ptid_ptr)
+{
+    uint32_t tid32 = t->tid;
+    if ((flags & FASTIX_CLONE_PARENT_SETTID) && ptid_ptr != 0) {
+        int err = vms_write_user(p->vs, ptid_ptr, &tid32, sizeof(tid32));
+        if (err != 0) {
+            return err;
+        }
+    }
+    if ((flags & FASTIX_CLONE_CHILD_SETTID) && ctid_ptr != 0) {
+        int err = vms_write_user(p->vs, ctid_ptr, &tid32, sizeof(tid32));
+        if (err != 0) {
+            return err;
+        }
+    }
+    if (flags & FASTIX_CLONE_CHILD_CLEARTID) {
+        t->clear_child_tid = ctid_ptr;
+    }
+    seL4_UserContext regs;
+    arch_regs_init_entry(&regs, entry, stack & ~15ULL, arg);
+    if (flags & FASTIX_CLONE_SETTLS) {
+        arch_regs_set_tls(&regs, tls);
+    }
+    list_push_back(&p->threads, &t->link);
+    p->live_threads++;
+    int err = proc_thread_start(t, &regs);
+    if (err != 0) {
+        list_remove(&t->link);
+        p->live_threads--;
+    }
+    return err;
+}
+
+/* Mints the thread's badged procd EP, maps its IPC buffer, and builds its kernel objects. */
+static int setup_thread_objs(struct proc *p, struct thread *t, bool *ep_minted, bool *ipcbuf_mapped)
+{
+    uint16_t slot = t->tid_slot;
+    uint64_t ipcbuf_vaddr = FASTIX_IPCBUF_BASE + (uint64_t)slot * FASTIX_IPCBUF_STRIDE;
+    uint64_t badge = fastix_badge_make(FASTIX_BADGE_SYSCALL, p->pid, slot, p->gen);
+    int err = kobj_sel4_err(
+        seL4_CNode_Mint(p->thread_cnode.cap, (seL4_Word)slot * 2u, FASTIX_THREAD_CNODE_BITS,
+                        cspace_root(), proc_endpoint(), seL4_WordBits, CLIENT_EP_RIGHTS, badge));
+    if (err == 0) {
+        *ep_minted = true;
+        err = frame_new(&t->ipcbuf);
+    }
+    if (err == 0) {
+        err = vms_add_special(p->vs, ipcbuf_vaddr, t->ipcbuf, FASTIX_PROT_READ | FASTIX_PROT_WRITE);
+    }
+    if (err == 0) {
+        *ipcbuf_mapped = true;
+        err = proc_build_thread_objs(p, t, p->vs, ipcbuf_vaddr);
+    }
+    return err;
+}
+
 int proc_thread_create(struct thread *caller, uint64_t entry, uint64_t stack, uint64_t arg,
-                       uint64_t tls, uint64_t ctid_ptr, uint32_t flags, uint32_t *tid_out)
+                       uint64_t tls, uint64_t ctid_ptr, uint32_t flags, uint64_t ptid_ptr,
+                       uint32_t *tid_out)
 {
     struct proc *p = caller->proc;
+    uint16_t slot = 0;
     if (entry == 0 || stack == 0) {
         return -FASTIX_EINVAL;
     }
     int err = ensure_thread_cnode(p);
-    if (err != 0) {
-        return err;
+    if (err == 0) {
+        err = tid_slot_alloc(p, &slot);
     }
-    uint16_t slot;
-    err = tid_slot_alloc(p, &slot);
     if (err != 0) {
         return err;
     }
@@ -106,46 +165,13 @@ int proc_thread_create(struct thread *caller, uint64_t entry, uint64_t stack, ui
     t->tid_slot = slot;
     sig_thread_init(t, caller);
 
-    uint64_t ipcbuf_vaddr = FASTIX_IPCBUF_BASE + (uint64_t)slot * FASTIX_IPCBUF_STRIDE;
-    uint64_t badge = fastix_badge_make(FASTIX_BADGE_SYSCALL, p->pid, slot, p->gen);
     bool ep_minted = false, ipcbuf_mapped = false;
-
-    err = kobj_sel4_err(seL4_CNode_Mint(p->thread_cnode.cap, (seL4_Word)slot * 2u,
-                                        FASTIX_THREAD_CNODE_BITS, cspace_root(), proc_endpoint(),
-                                        seL4_WordBits, CLIENT_EP_RIGHTS, badge));
+    err = setup_thread_objs(p, t, &ep_minted, &ipcbuf_mapped);
     if (err == 0) {
-        ep_minted = true;
-        err = frame_new(&t->ipcbuf);
-    }
-    if (err == 0) {
-        err = vms_add_special(p->vs, ipcbuf_vaddr, t->ipcbuf, FASTIX_PROT_READ | FASTIX_PROT_WRITE);
-    }
-    if (err == 0) {
-        ipcbuf_mapped = true;
-        err = proc_build_thread_objs(p, t, p->vs, ipcbuf_vaddr);
-    }
-    if (err == 0 && (flags & FASTIX_CLONE_CHILD_SETTID) && ctid_ptr != 0) {
-        uint32_t tid32 = t->tid;
-        err = vms_write_user(p->vs, ctid_ptr, &tid32, sizeof(tid32));
-    }
-    if (err == 0) {
-        if (flags & FASTIX_CLONE_CHILD_CLEARTID) {
-            t->clear_child_tid = ctid_ptr;
-        }
-        seL4_UserContext regs;
-        arch_regs_init_entry(&regs, entry, stack & ~15ULL, arg);
-        if (flags & FASTIX_CLONE_SETTLS) {
-            regs.tpidr_el0 = tls;
-        }
-        list_push_back(&p->threads, &t->link);
-        p->live_threads++;
-        err = proc_thread_start(t, &regs);
-        if (err != 0) {
-            list_remove(&t->link);
-            p->live_threads--;
-        }
+        err = finish_thread_create(p, t, entry, stack, arg, tls, ctid_ptr, flags, ptid_ptr);
     }
     if (err != 0) {
+        uint64_t ipcbuf_vaddr = FASTIX_IPCBUF_BASE + (uint64_t)slot * FASTIX_IPCBUF_STRIDE;
         if (ipcbuf_mapped) {
             vms_remove_special(p->vs, ipcbuf_vaddr, FASTIX_PAGE_SIZE);
         }

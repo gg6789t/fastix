@@ -395,7 +395,7 @@ static enum outcome handle_syscall(struct call *c)
     case FASTIX_SYS_thread_create: {
         uint32_t new_tid = 0;
         err = proc_thread_create(c->t, c->arg[0], c->arg[1], c->arg[2], c->arg[3], c->arg[4],
-                                 (uint32_t)c->arg[5], &new_tid);
+                                 (uint32_t)c->arg[5], c->arg[6], &new_tid);
         c->ret[0] = err != 0 ? (uint64_t)(int64_t)err : new_tid;
         return OUT_REPLY;
     }

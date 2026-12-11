@@ -296,21 +296,23 @@ int sig_sys_suspend(struct thread *t, uint64_t mask_u)
     return 1; /* park in PARK_SIGSUSPEND */
 }
 
+static struct fastix_sigframe sigret_buf; /* off procd's stack (single-threaded server) */
+
 void sig_sys_return(struct thread *t, uint64_t frame_sp)
 {
     struct proc *p = t->proc;
-    struct fastix_sigframe frame;
-    if (vms_read(p->vs, frame_sp, &frame, sizeof(frame)) != 0 ||
-        frame.magic != FASTIX_SIGFRAME_MAGIC) {
+    if (vms_read(p->vs, frame_sp, &sigret_buf, sizeof(sigret_buf)) != 0 ||
+        sigret_buf.magic != FASTIX_SIGFRAME_MAGIC) {
         proc_exit(p, FASTIX_W_SIGNALED(FASTIX_SIGSEGV));
         return;
     }
 
-    t->sigmask = frame.uc.uc_sigmask & ~UNCATCHABLE_MASK;
+    t->sigmask = sigret_buf.uc.uc_sigmask[0] & ~UNCATCHABLE_MASK;
     t->has_saved_sigmask = false;
 
     seL4_UserContext regs = { 0 };
-    arch_regs_from_sigctx(&regs, &frame.uc.uc_mcontext);
+    arch_regs_from_sigctx(&regs, &sigret_buf.uc.uc_mcontext);
+    arch_regs_set_tls(&regs, sigret_buf.tls);
 
     /* Suspend to cancel BlockedOnReply from rt_sigreturn before restoring context. */
     (void)seL4_TCB_Suspend(t->tcb.cap);

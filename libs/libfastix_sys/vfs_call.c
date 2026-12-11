@@ -273,6 +273,25 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
     return r < 0 && done == 0 ? r : (int64_t)done;
 }
 
+int64_t sys_vfs_try_rw(uint32_t nr, int32_t fd, void *buf, uint64_t len, int *procd_fd)
+{
+    uint64_t more[FASTIX_CALL_MORE];
+    uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
+    void *win = fastix_iowin();
+    fastix_win_enter();
+    if (nr == FASTIX_SYS_write) {
+        __builtin_memcpy(win, buf, (size_t)n);
+    }
+    uint64_t a[3] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)win, n };
+    int64_t r = fastix_vfs(nr, 3, a, more);
+    if (nr == FASTIX_SYS_read && r > 0) {
+        __builtin_memcpy(buf, win, (size_t)r);
+    }
+    fastix_win_leave();
+    *procd_fd = r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD;
+    return r;
+}
+
 int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
 {
     switch (nr) {

@@ -13,7 +13,7 @@
 #include "proc.h"
 #include "reply.h"
 
-#define CALL_MAX_ARGS 6
+#define CALL_MAX_ARGS 7
 #define CALL_MAX_RET  7
 
 enum outcome {

@@ -59,6 +59,16 @@ static inline void arch_regs_return_from_call(seL4_UserContext *regs, uint64_t m
     arch_regs_return_from_call_n(regs, 1, &mr0);
 }
 
+static inline uint64_t arch_regs_get_tls(const seL4_UserContext *r)
+{
+    return r->tpidr_el0;
+}
+
+static inline void arch_regs_set_tls(seL4_UserContext *r, uint64_t tls)
+{
+    r->tpidr_el0 = tls;
+}
+
 static inline void arch_regs_to_sigctx(const seL4_UserContext *r, struct fastix_sigcontext *sc)
 {
     sc->x[0] = r->x0;
@@ -95,7 +105,6 @@ static inline void arch_regs_to_sigctx(const seL4_UserContext *r, struct fastix_
     sc->sp = r->sp;
     sc->pc = r->pc;
     sc->pstate = r->spsr;
-    sc->tpidr_el0 = r->tpidr_el0;
 }
 
 static inline void arch_regs_from_sigctx(seL4_UserContext *r, const struct fastix_sigcontext *sc)
@@ -134,7 +143,6 @@ static inline void arch_regs_from_sigctx(seL4_UserContext *r, const struct fasti
     r->sp = sc->sp;
     r->pc = sc->pc;
     r->spsr = sc->pstate;
-    r->tpidr_el0 = sc->tpidr_el0;
 }
 
 #endif /* ARCH_REGS_H */

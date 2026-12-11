@@ -531,6 +531,9 @@ void proc_vfork_wake_parent(struct proc *child)
     {
         struct thread *t = LIST_ENTRY(n, struct thread, link);
         if (t->park_kind == PARK_VFORK && t->park_reply != NULL) {
+            /* Clear borrowed I/O-window flags in case the child died mid-section. */
+            struct fastix_tflags clear = { 0 };
+            (void)frame_write(t->ipcbuf, FASTIX_TFLAGS_OFF, &clear, sizeof(clear), false);
             uint64_t mr[1] = { child->pid };
             struct reply_obj *r = t->park_reply;
             t->park_reply = NULL;
