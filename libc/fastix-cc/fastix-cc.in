@@ -32,4 +32,4 @@ exec "$clang" --target=aarch64-none-elf -nostdinc -isystem "$resource/include" \
     -isystem "$sysroot/usr/include" -fuse-ld=lld -nostdlib -static \
     -Wl,--image-base="$image_base" -Wl,-z,max-page-size="$page_size" -L"$lib" \
     "$lib/crt1.o" "$lib/crti.o" "$@" \
-    -Wl,--start-group -lc "$lib/libclang_rt.builtins-aarch64.a" -Wl,--end-group "$lib/crtn.o"
+    -Wl,--start-group -lc -lfastix_sys "$lib/libclang_rt.builtins-aarch64.a" -Wl,--end-group "$lib/crtn.o"

@@ -30,6 +30,7 @@ void run_vfs_tests(void);
 void run_vfs_tests2(void);
 void run_fs4d_tests(void);
 void run_pcache_tests(void);
+void run_libc_tests(void);
 
 /* Phase 4F: an ext2 disk attached instead of the scratch disk runs only these. */
 bool ext2_disk_attached(void);

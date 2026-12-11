@@ -7,8 +7,9 @@ source: a tiny kernel, with everything else in small isolated programs called se
 > **Status: early development.** Phases 0–4 are done: isolated drivers, `vfsd` with `tmpfs`,
 > `cpiofs` initramfs, `devfs`, `procfs`, file-backed `execve`, a unified page cache with
 > file-backed `mmap`, and read/write `ext2` on `virtio_blk`. Fastix boots in QEMU and runs
-> automated test suites. Phase 5 (musl) has started: the toolchain builds (5A), but programs
-> built with it cannot run yet, and there is no shell yet. See [`PROGRESS.md`](PROGRESS.md).
+> automated test suites. Phase 5 (musl) has started: C programs built with `fastix-cc` run
+> (stdio, files, `malloc`, pipes); threads and signals are next, and there is no shell yet. See
+> [`PROGRESS.md`](PROGRESS.md).
 
 ## Goals
 
@@ -29,11 +30,11 @@ The full design and roadmap is in [`AGENTS.md`](AGENTS.md).
 | 2 | Virtual memory (`mmap`, copy-on-write, demand paging), ELF + PIE loader, VDSO clock | Done |
 | 3 | `execve`, `vfork`/`posix_spawn`, signals, timers, threads, futex, pipes, `eventfd` | Done |
 | 4 | `devd` + isolated drivers (4A–4B), `vfsd` + `tmpfs` (4C), `cpiofs`/`devfs`/`procfs` + file-backed `execve` (4D), page cache + `ext2` (4E–4F) | Done |
-| 5 | musl libc + `fastix-cc` (5A toolchain done; system calls, threads, `libc-test` next) | In progress |
+| 5 | musl libc + `fastix-cc` (5A toolchain, 5B system calls done; threads, `libc-test` next) | In progress |
 | 6–10 | Shell + userland (toybox, dash), networking, SMP, x86_64, tuning | Planned |
 
 Everything is tested automatically: 14 host unit-test programs (randomized, run under
-AddressSanitizer and UndefinedBehaviorSanitizer) and 86 behavioural tests that boot Fastix
+AddressSanitizer and UndefinedBehaviorSanitizer) and 88 behavioural tests that boot Fastix
 headless in QEMU (5 boots, including `ext2` disk images checked again after each reboot).
 `tools/check.sh` runs all of it.
 
@@ -86,7 +87,7 @@ into `.deps/` and builds musl; `build/bin/fastix-cc` then compiles C programs fo
 | `libs/libos/` | Small freestanding library for servers (allocators, trees, hash/radix, ELF reader, rings) |
 | `libs/libdriver/` | Shared driver SDK (FDT/DTB parser, MMIO, DMA, IRQ, VirtIO-MMIO) |
 | `libc/` | musl + compiler-rt build into `build/sysroot` and the `fastix-cc` compiler command ([README](libc/README.md)) |
-| `libs/libfastix_sys/` | User-side syscall and VDSO helpers (musl builds on this later) |
+| `libs/libfastix_sys/` | User-side system call router (`libfastix_sys.a`, used by musl) and VDSO helpers |
 | `arch/aarch64/` | CPU-specific code |
 | `tests/` | Host unit tests and QEMU test programs |
 | `third_party/` | seL4, seL4_tools, util_libs, musl (pinned git submodules, unmodified) |

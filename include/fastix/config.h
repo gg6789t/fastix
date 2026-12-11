@@ -23,6 +23,7 @@
 #define FASTIX_SYMLOOP_MAX    40
 #define FASTIX_ARG_MAX        131072 /* 128 KB: argv + envp strings and pointers */
 #define FASTIX_EXEC_MAX_ARGS  4096   /* argv entries (and envp entries) per execve */
+#define FASTIX_IOV_MAX        1024   /* iovec entries per readv/writev */
 
 /* Pipes and shared I/O */
 #define FASTIX_PIPE_BUF       4096  /* POSIX atomic write size */

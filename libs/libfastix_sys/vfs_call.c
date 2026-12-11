@@ -1,0 +1,257 @@
+/*
+ * vfs_call.c - libfastix_sys: file system calls to vfsd (docs/adr/0008-syscall-bridge.md).
+ * vfsd reads and writes only the calling thread's I/O window, so each call's paths and
+ * buffers are copied in and out of it, as a per-call table says. A call on an FD that
+ * procd owns (pipes, eventfds) is repeated at procd with the original arguments.
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+#include <fastix/abi.h>
+#include <fastix/config.h>
+#include <fastix/errno.h>
+#include <fastix/fs_abi.h>
+#include <fastix/vfs_proto.h>
+#include <fastix_sys/sys.h>
+
+#include "sys_internal.h"
+
+/* How vfsd sees each argument of a call (3 bits per argument). */
+enum arg_kind {
+    A_VAL = 0, /* passed unchanged */
+    A_PATH,    /* NUL-terminated string (NULL stays NULL), copied in */
+    A_IN,      /* buffer of `next argument` bytes, copied in */
+    A_OUT,     /* buffer of `next argument` bytes, result-count bytes copied out */
+    A_STAT,    /* struct stat, copied out on success */
+};
+
+#define KIND_BITS 3u
+#define K_(a, b, c, d, e, ...)                                                  \
+    ((a) | (b) << KIND_BITS | (c) << (2 * KIND_BITS) | (d) << (3 * KIND_BITS) | \
+     (e) << (4 * KIND_BITS))
+#define K(...)          K_(__VA_ARGS__, 0, 0, 0, 0, 0)
+#define SPEC(name, ...) [FASTIX_SYS_##name - FASTIX_SYSGRP_FS] = K(__VA_ARGS__)
+
+/* Calls not listed take only plain values. */
+static const uint16_t vfs_spec[FASTIX_SYSGRP_NET - FASTIX_SYSGRP_FS] = {
+    SPEC(openat, A_VAL, A_PATH),
+    SPEC(pread64, A_VAL, A_OUT),
+    SPEC(pwrite64, A_VAL, A_IN),
+    SPEC(truncate, A_PATH),
+    SPEC(fstat, A_VAL, A_STAT),
+    SPEC(newfstatat, A_VAL, A_PATH, A_STAT),
+    SPEC(faccessat, A_VAL, A_PATH),
+    SPEC(fchmodat, A_VAL, A_PATH),
+    SPEC(fchownat, A_VAL, A_PATH),
+    SPEC(mkdirat, A_VAL, A_PATH),
+    SPEC(mknodat, A_VAL, A_PATH),
+    SPEC(unlinkat, A_VAL, A_PATH),
+    SPEC(renameat2, A_VAL, A_PATH, A_VAL, A_PATH),
+    SPEC(linkat, A_VAL, A_PATH, A_VAL, A_PATH),
+    SPEC(symlinkat, A_PATH, A_VAL, A_PATH),
+    SPEC(readlinkat, A_VAL, A_PATH, A_OUT),
+    SPEC(getdents64, A_VAL, A_OUT),
+    SPEC(getcwd, A_OUT),
+    SPEC(chdir, A_PATH),
+    SPEC(chroot, A_PATH),
+    SPEC(mount, A_PATH, A_PATH, A_PATH, A_VAL, A_PATH),
+    SPEC(umount2, A_PATH),
+};
+
+/* I/O window layout for marshalled calls: path slots, then one data buffer. */
+#define WIN_PATH_SLOTS 4u
+#define WIN_DATA_OFF   (WIN_PATH_SLOTS * FASTIX_PATH_MAX)
+#define WIN_DATA_MAX   (FASTIX_IOWIN_STRIDE - WIN_DATA_OFF)
+_Static_assert(WIN_DATA_OFF < FASTIX_IOWIN_STRIDE, "I/O window too small for path slots");
+
+/* Copies a path into window slot `slot`; returns its window address or -errno. */
+static int64_t put_path(uint64_t user, unsigned slot)
+{
+    if (user == 0) {
+        return 0;
+    }
+    const char *src = (const char *)(uintptr_t)user;
+    char *dst = (char *)fastix_iowin() + (size_t)slot * FASTIX_PATH_MAX;
+    for (size_t i = 0; i < FASTIX_PATH_MAX; i++) {
+        dst[i] = src[i];
+        if (src[i] == '\0') {
+            return (int64_t)(uintptr_t)dst;
+        }
+    }
+    return -FASTIX_ENAMETOOLONG;
+}
+
+struct marshal {
+    uint64_t m[6];   /* arguments as vfsd sees them */
+    unsigned out;    /* A_OUT, A_STAT or A_VAL (nothing to copy back) */
+    uint64_t user;   /* caller's output buffer */
+    uint64_t length; /* bytes the caller's output buffer holds */
+};
+
+static int64_t marshal_buffer(struct marshal *ms, const uint64_t a[6], unsigned i, unsigned kind)
+{
+    uint8_t *data = (uint8_t *)fastix_iowin() + WIN_DATA_OFF;
+    uint64_t len = kind == A_STAT ? sizeof(struct fastix_stat) : a[i + 1];
+    if (kind != A_STAT) {
+        len = len < WIN_DATA_MAX ? len : WIN_DATA_MAX; /* a short count, as POSIX allows */
+        ms->m[i + 1] = len;
+    }
+    if (kind == A_IN) {
+        __builtin_memcpy(data, (const void *)(uintptr_t)a[i], (size_t)len);
+    } else {
+        ms->out = kind;
+        ms->user = a[i];
+        ms->length = len;
+    }
+    ms->m[i] = (uint64_t)(uintptr_t)data;
+    return 0;
+}
+
+static int64_t marshal_args(struct marshal *ms, uint32_t nr, const uint64_t a[6])
+{
+    uint32_t spec = vfs_spec[nr - FASTIX_SYSGRP_FS];
+    unsigned slot = 0;
+    for (unsigned i = 0; i < 6; i++) {
+        ms->m[i] = a[i];
+    }
+    ms->out = A_VAL;
+    for (unsigned i = 0; i < 5; i++) {
+        unsigned kind = (spec >> (i * KIND_BITS)) & ((1u << KIND_BITS) - 1u);
+        int64_t r = 0;
+        if (kind == A_PATH) {
+            r = put_path(a[i], slot++);
+            ms->m[i] = (uint64_t)r;
+        } else if (kind != A_VAL) {
+            r = marshal_buffer(ms, a, i, kind);
+        }
+        if (r < 0) {
+            return r;
+        }
+    }
+    return 0;
+}
+
+static void copy_out(const struct marshal *ms, int64_t r)
+{
+    const uint8_t *data = (const uint8_t *)fastix_iowin() + WIN_DATA_OFF;
+    uint64_t n = 0;
+    if (ms->out == A_STAT && r == 0) {
+        n = ms->length;
+    } else if (ms->out == A_OUT && r > 0) {
+        n = (uint64_t)r < ms->length ? (uint64_t)r : ms->length;
+    }
+    if (n != 0) {
+        __builtin_memcpy((void *)(uintptr_t)ms->user, data, (size_t)n);
+    }
+}
+
+/* One read/write of `n` window bytes at FD `fd` (offset `off` for pread/pwrite). */
+static int64_t window_rw(uint32_t nr, uint64_t fd, uint64_t n, uint64_t off)
+{
+    uint64_t more[FASTIX_CALL_MORE];
+    uint64_t a[4] = { fd, (uint64_t)(uintptr_t)fastix_iowin(), n, off };
+    int64_t r = fastix_vfs(nr, 4, a, more);
+    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
+        r = fastix_call(nr, 3, a, NULL); /* procd reads and writes the window directly */
+    }
+    return r;
+}
+
+struct iov {
+    uint64_t base;
+    uint64_t len;
+};
+
+/* Copies bytes [from, from + n) of the iovec list to (gather) or from (scatter) `buf`. */
+static void iov_copy(const struct iov *iov, uint64_t cnt, uint64_t from, uint8_t *buf, uint64_t n,
+                     int gather)
+{
+    for (uint64_t i = 0; i < cnt && n > 0; i++) {
+        if (from >= iov[i].len) {
+            from -= iov[i].len;
+            continue;
+        }
+        uint64_t k = iov[i].len - from < n ? iov[i].len - from : n;
+        uint8_t *u = (uint8_t *)(uintptr_t)(iov[i].base + from);
+        __builtin_memcpy(gather ? buf : u, gather ? u : buf, (size_t)k);
+        buf += k;
+        n -= k;
+        from = 0;
+    }
+}
+
+static int64_t iov_total(const struct iov *iov, uint64_t cnt, uint64_t *total)
+{
+    if (cnt > FASTIX_IOV_MAX || (cnt != 0 && iov == NULL)) {
+        return -FASTIX_EINVAL;
+    }
+    *total = 0;
+    for (uint64_t i = 0; i < cnt; i++) {
+        if (iov[i].len > (uint64_t)INT64_MAX - *total) {
+            return -FASTIX_EINVAL;
+        }
+        *total += iov[i].len;
+    }
+    return 0;
+}
+
+/*
+ * readv/writev/preadv/pwritev. A read moves at most one window (a short count, as for a
+ * pipe). A write sends the data one window at a time, gathered first, so a writev of up to
+ * one window reaches a pipe as a single write (atomic up to PIPE_BUF, like Linux).
+ */
+static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
+{
+    const struct iov *iov = (const struct iov *)(uintptr_t)a[1];
+    int is_write = nr == FASTIX_SYS_writev || nr == FASTIX_SYS_pwritev;
+    int at_off = nr == FASTIX_SYS_preadv || nr == FASTIX_SYS_pwritev;
+    uint32_t base = is_write ? (at_off ? FASTIX_SYS_pwrite64 : FASTIX_SYS_write)
+                             : (at_off ? FASTIX_SYS_pread64 : FASTIX_SYS_read);
+    uint64_t total, done = 0;
+    int64_t r = iov_total(iov, a[2], &total);
+    while (r == 0 && (done < total || total == 0)) {
+        uint64_t n = total - done < FASTIX_IOWIN_STRIDE ? total - done : FASTIX_IOWIN_STRIDE;
+        if (is_write) {
+            iov_copy(iov, a[2], done, fastix_iowin(), n, 1);
+        }
+        r = window_rw(base, a[0], n, a[3] + done);
+        if (r <= 0) {
+            break;
+        }
+        if (!is_write) {
+            iov_copy(iov, a[2], done, fastix_iowin(), (uint64_t)r, 0);
+        }
+        done += (uint64_t)r;
+        r = (!is_write || (uint64_t)r < n) ? 1 : 0; /* stop after a read or a short write */
+    }
+    return r < 0 && done == 0 ? r : (int64_t)done;
+}
+
+int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
+{
+    switch (nr) {
+    case FASTIX_SYS_read:
+        return fastix_fd_read((int32_t)a[0], (void *)(uintptr_t)a[1], a[2]);
+    case FASTIX_SYS_write:
+        return fastix_fd_write((int32_t)a[0], (const void *)(uintptr_t)a[1], a[2]);
+    case FASTIX_SYS_readv:
+    case FASTIX_SYS_writev:
+    case FASTIX_SYS_preadv:
+    case FASTIX_SYS_pwritev:
+        return vec_rw(nr, a);
+    default:
+        break;
+    }
+    struct marshal ms;
+    int64_t r = marshal_args(&ms, nr, a);
+    if (r < 0) {
+        return r;
+    }
+    uint64_t more[FASTIX_CALL_MORE];
+    r = fastix_vfs(nr, 6, ms.m, more);
+    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
+        return fastix_call(nr, 6, a, NULL);
+    }
+    copy_out(&ms, r);
+    return r;
+}

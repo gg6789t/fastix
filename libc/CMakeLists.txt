@@ -49,6 +49,7 @@ add_custom_target(musl ALL
     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/build_musl.sh" "${CMAKE_SOURCE_DIR}/third_party/musl"
             "${CMAKE_CURRENT_SOURCE_DIR}/musl_port" "${CMAKE_BINARY_DIR}/musl"
             "${FASTIX_SYSROOT}/usr" "${FASTIX_LLVM_BIN}"
+            "-I${CMAKE_SOURCE_DIR}/include -I${CMAKE_SOURCE_DIR}/libs/libfastix_sys/include"
     BYPRODUCTS ${FASTIX_MUSL_OUTPUTS}
     COMMENT "Building musl into ${FASTIX_SYSROOT}"
     VERBATIM)
@@ -65,7 +66,8 @@ configure_file(fastix-cc/fastix-cc.in "${FASTIX_CC}" @ONLY
                                 WORLD_READ WORLD_EXECUTE)
 
 # Everything a fastix-cc link reads, for add_custom_command(DEPENDS ...).
-set(FASTIX_CC_DEPS "${FASTIX_CC}" ${FASTIX_MUSL_OUTPUTS} musl clang_rt_builtins
+set(FASTIX_CC_DEPS "${FASTIX_CC}" ${FASTIX_MUSL_OUTPUTS} musl clang_rt_builtins fastix_sys
+    "${FASTIX_SYSROOT_LIB}/libfastix_sys.a"
     "${FASTIX_SYSROOT_LIB}/libclang_rt.builtins-aarch64.a" PARENT_SCOPE)
 set(FASTIX_CC "${FASTIX_CC}" PARENT_SCOPE)
 

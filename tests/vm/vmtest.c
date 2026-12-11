@@ -424,6 +424,7 @@ static void run_main_suite(void)
     run_vfs_tests();
     run_fs4d_tests();
     run_pcache_tests();
+    run_libc_tests();
 }
 
 _Noreturn void prog_main(uint64_t *sp)

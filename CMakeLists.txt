@@ -146,7 +146,8 @@ endfunction()
 fastix_test_program(vmtest tests/vm/vmtest.c tests/vm/test_proc.c tests/vm/test_sig.c
                     tests/vm/test_wait.c tests/vm/test_thread.c tests/vm/test_pipe.c tests/vm/test_dev.c
                     tests/vm/test_vfs.c tests/vm/test_vfs2.c tests/vm/test_fs4d.c
-                    tests/vm/test_pcache.c tests/vm/test_ext2.c tests/vm/vfsutil.c)
+                    tests/vm/test_pcache.c tests/vm/test_ext2.c tests/vm/test_libc.c
+                    tests/vm/vfsutil.c)
 target_link_options(vmtest PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 fastix_test_program(hello_static tests/vm/hello.c)
 target_link_options(hello_static PRIVATE ${TEST_LINK_FLAGS} -static
@@ -160,8 +161,16 @@ target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
     -Wl,--image-base=${FASTIX_EXEC_BASE})
 
 # --- the C toolchain for user programs: musl + compiler-rt + fastix-cc (Phase 5) ---
+# libfastix_sys.a: the system call router musl calls (docs/adr/0008-syscall-bridge.md).
+add_library(fastix_sys STATIC libs/libfastix_sys/syscall.c libs/libfastix_sys/vfs_call.c)
+fastix_sel4_target(fastix_sys)
+target_include_directories(fastix_sys PRIVATE libs/libfastix_sys/include)
+set_target_properties(fastix_sys PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/sysroot/usr/lib")
 add_subdirectory(libc)
 fastix_libc_program(libc_hello tests/libc/libc_hello.c)
+fastix_libc_program(libc_basic tests/libc/libc_basic.c)
+set(FASTIX_LIBC_BINS libc_hello libc_basic)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")
@@ -193,6 +202,10 @@ set(INITRAMFS_ARGS
     --symlink "bin/hello_link=hello_static")
 foreach(bin IN LISTS FASTIX_INITRAMFS_BINS)
     list(APPEND INITRAMFS_ARGS --file "bin/${bin}=${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped:0755")
+endforeach()
+foreach(bin IN LISTS FASTIX_LIBC_BINS)
+    list(APPEND INITRAMFS_ARGS --file "bin/${bin}=${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped:0755")
+    list(APPEND bin_stripped_files "${CMAKE_CURRENT_BINARY_DIR}/${bin}.stripped")
 endforeach()
 foreach(drv IN LISTS FASTIX_DRIVERS)
     list(APPEND INITRAMFS_ARGS --file "lib/drivers/${drv}=${CMAKE_CURRENT_BINARY_DIR}/${drv}.stripped:0755")
