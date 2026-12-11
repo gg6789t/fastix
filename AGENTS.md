@@ -145,7 +145,7 @@ Fastix code MUST be simple enough that a new reader understands any function in 
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier 1 (Primary)** | `aarch64` (ARMv8-A) | QEMU `virt` (Cortex-A53 / Cortex-A72, GICv2/v3, PL011, VirtIO-MMIO) | `AARCH64`, `qemu-arm-virt`, `KernelIsMCS=ON` | Formally verified 64-bit seL4 target, clean 48-bit VA, fast native/TCG execution on Apple Silicon macOS host, simple MMIO device tree. |
 | **Tier 2** | `x86_64` | QEMU `q35` / `pc99` (APIC, HPET, COM1, VirtIO-PCI) | `X86_64`, `pc99`, `KernelIsMCS=ON` | Broad desktop/server/VM portability; validates architecture abstraction cleanliness. |
-| **Tier 3 (Future)** | `aarch64` hardware & `riscv64` | Raspberry Pi 4/5, QEMU `riscv64-virt` | Upstream seL4 board configs | Real bare-metal benchmarking and RISC-V portability. |
+| **Tier 3 (Future)** | `aarch64` hardware & `riscv64` | Raspberry Pi 4/5, QEMU `riscv64-virt` | Upstream seL4 board configs | Real bare-metal benchmarking (Phase 10) and RISC-V portability (Phase 13, the last post-v1.0 phase). |
 
 ### 3.2 Verified Host Environment & Required Toolchain Setup
 Current host workspace (`/Users/thamer/my stuff/fastix`) runs on **Apple Silicon macOS (`arm64`, macOS 15.7.7)**.
@@ -164,7 +164,7 @@ Current host workspace (`/Users/thamer/my stuff/fastix`) runs on **Apple Silicon
 - **Phase 0 result (2026-11-19):** installed Homebrew `lld` (23.1.6) and GNU `cpio` (2.15, keg-only, required by seL4's `MakeCPIO`); Python deps pinned in `tools/requirements.txt` (adds `lxml` and `libarchive-c`). No GNU cross-GCC or Linux container was needed. `tools/build.sh` is the single build command. Details: `docs/adr/0001-sel4-config.md`.
 
 ### 3.3 Architecture Abstraction Boundary
-All architecture-dependent code MUST live strictly inside `arch/<arch>/` (`arch/aarch64/`, `arch/x86_64/`) and expose one unified internal interface:
+All architecture-dependent code MUST live strictly inside `arch/<arch>/` (`arch/aarch64/`, `arch/x86_64/`, later `arch/riscv64/`) and expose one unified internal interface:
 - Hardware page constants (`PAGE_SHIFT`, `PAGE_SIZE`, `PAGE_LEVELS`, `VA_BITS`, canonical masks)
 - Register context layout (`fastix_regs_t`, `fastix_fpu_t`, instruction pointer, stack pointer, return value register, arg registers)
 - Hardware counter & timer access (`arch_read_counter()`, `arch_counter_freq()`, memory barriers, `arch_pause()`)
@@ -854,7 +854,7 @@ Every optimization MUST be backed by before/after numbers from automated benchma
 
 ---
 
-## 12. Phased Implementation Roadmap (Phase 0 → Phase 12; v1.0 is tagged at the end of Phase 10)
+## 12. Phased Implementation Roadmap (Phase 0 → Phase 13; v1.0 is tagged at the end of Phase 10)
 
 No phase may be declared complete until **ALL** its exit criteria pass and are verified with concrete test evidence.
 
@@ -1045,6 +1045,34 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
   - DDE Linux (package installed): one Linux network driver passes the same Phase 7 network tests.
   - Killing any foreign driver mid-transfer is recovered by `devd` with 0 leaks and no other process affected; no server source changed for these drivers.
   - The base image (with NetBSD drivers, without DDE Linux) stays within its ADR budget and passes `tools/check.sh`; the license check confirms no GPL file in the base image.
+
+### Phase 13 (Post-v1.0, last phase): `riscv64` Port
+- **Objectives:** Run all of Fastix (servers, drivers, musl, userland, tests) on 64-bit RISC-V, first on QEMU `virt`, then on one real board, with the same behavior and test results as `aarch64` and `x86_64`. This is the last planned phase: it comes after Phases 11 and 12 so the port also covers the native toolchain and the foreign driver hosts.
+- **Prerequisites:** v1.0 (Phases 0–10), in particular the `x86_64` port (9), which proves the `arch/` boundary on a second architecture, and SMP (9). Phases 11 and 12 should be done first; if they are not, their RISC-V parts (13E) move to those phases.
+- **Rules for this phase:**
+  - seL4 stays unmodified and pinned: use its upstream `riscv64` support (`KernelSel4Arch=riscv64`, platform `qemu-riscv-virt`, `KernelIsMCS=ON`) with the `seL4_tools` elfloader and OpenSBI as firmware. If the pinned seL4 lacks something, update the pin; never patch the kernel.
+  - New architecture code goes ONLY in `arch/riscv64/`, `config/riscv64-qemu-virt.cmake`, and musl's `riscv64` overlay in `libc/musl_port/`. Servers and drivers change only through the `arch/` interface (Section 3.3). Any change that would add an `#ifdef` for RISC-V in a server is a sign the `arch/` interface is missing something: fix the interface instead.
+  - `aarch64` and `x86_64` must keep passing every test after each step; no step may weaken a test on any architecture.
+  - Record formal-verification status honestly in the ADR: say which seL4 proofs exist for `riscv64` with the configuration Fastix uses (MCS or not) at the pinned version, and do not claim more.
+- **Known problems to solve first (13A ADR):**
+  - **Address space size.** seL4's `riscv64` port uses Sv39 page tables (check this against the pinned seL4): 39-bit addresses, so each process has 256 GB (`0` to `0x40_0000_0000`). Fastix's Section 5.3 layout puts the main stack, VDSO, procinfo, IPC buffers, and I/O windows near `0x7F_F000_0000`, and `vfsd`'s initramfs, exec, page-cache, and client regions at 16 TB and above, so they do not fit. The ADR picks one of: (a) one shared layout below 256 GB for all architectures (keeps "same layout everywhere"; check that every region, including `vfsd`'s client windows for `FASTIX_MAX_PROCS` clients, still fits), or (b) a per-architecture layout chosen in `include/fastix/vspace.h`. Prefer (a) if it fits with measured room; all `_Static_assert` layout checks must cover the chosen layout.
+  - **No read-only thread register.** Fastix keeps each thread's slot in `TPIDRRO_EL0`, which programs can read but not change. RISC-V has only `tp`, which programs can change. The ADR picks a replacement (e.g. the slot stored in a fixed field of the thread's TLS block, set by `procd` at thread start) and proves `procd` stays safe if a program writes a wrong slot: a thread that uses another thread's endpoint or window may break only its own process, never `procd`, `vfsd`, or other processes (fuzz test in 13B).
+  - **User time counter.** Check whether user code can read the `time` CSR (`rdtime`) under seL4 + OpenSBI on QEMU and on the target board. If yes, the VDSO clock uses it as `CNTVCT_EL0` is used on `aarch64`; if not, the ADR picks another zero-IPC clock source.
+  - **DMA coherence.** QEMU `virt` is cache-coherent, but some RISC-V boards are not, and cache-maintenance instructions (`Zicbom`) are optional. The ADR records how `libdriver` keeps DMA buffers correct on the chosen board (uncached mapping, `Zicbom`, or a coherent board).
+- **Steps:**
+  - **13A Boot + ADR:** write `docs/adr/NNNN-riscv64-port.md` (the four problems above, seL4 config, OpenSBI version, chosen board). Install `qemu-system-riscv64` (Homebrew `qemu`) and check that Homebrew Clang + `ld.lld` build `riscv64` ELF (`rv64gc`, `lp64d`). Add `config/riscv64-qemu-virt.cmake`; `tools/build.sh` and `tests/run_qemu_tests.py` take an `--arch` option. Exit: Phase 0 parity (seL4 boots, root task prints the BootInfo summary over the UART, QEMU exits 0).
+  - **13B `arch/riscv64/`:** Sv39 page-table mapping wrappers, register context (`a0`–`a7`, `sp`, `ra`, `tp`, FPU `f0`–`f31` + `fcsr`), counter and barriers (`fence`), TLS via `tp`, the seL4 call stubs for `libfastix_sys` (`ecall`, syscall number in `a7`), the signal frame and VDSO `sigreturn` trampoline, and the stackless leaf helpers (`vfork`, `__unmapself`, `sigreturn`) like `arch/aarch64/fastix_sys_leaf.S`. Check every lock-free structure (SPSC rings, seq locks, the window `win_busy` flag) under RISC-V's weaker memory model. Exit: the Phase 1–3 QEMU tests (IPC, memory, COW, processes, signals incl. FPU preservation, threads, futex, pipes) pass with zero leaks, plus a fuzz test that writes random thread slots (problem 2).
+  - **13C Drivers:** reuse the VirtIO-MMIO drivers (`virtio_blk`, `virtio_rng`, the Phase 7 network driver), which work on RISC-V QEMU `virt` as on ARM `virt`. Add an `ns16550a` UART driver and a `goldfish-rtc` driver (QEMU `virt` has no PL011 or PL031); check `util_libs`/sDDF for BSD-licensed ones first (Phase 12 rule). `devd` reads the RISC-V device tree (PLIC interrupts are handled by seL4). Exit: the Phase 4 suites (devd, drivers, vfsd, page cache, ext2/ext4) pass, including driver-crash restart with zero leaks.
+  - **13D musl + `fastix-cc`:** a `riscv64` overlay in `libc/musl_port/` (`syscall_arch.h`, `syscall_cp.s`, `clone.s`, `vfork.s`, `__unmapself.s`, `restore.s`), with compile-time checks that musl's `riscv64` `siginfo_t`, `ucontext_t`, and `MINSIGSTKSZ` match `signal_abi.h`; compiler-rt builtins for `riscv64` (128-bit `long double`, as on `aarch64`); `fastix-cc --arch riscv64`. Exit: every `tests/libc` program passes, and `libc-test` reaches the same pass rate as on `aarch64` (any difference listed with its cause).
+  - **13E Everything above libc:** `init`, `ttyd`, `dash`, `toybox`, `onetrue-awk` (6); `netd` and sockets (7); `ld.so`, shared libraries, and `ext4` (8); SMP with 4 harts and the `tcc` self-hosting proof, if the pinned `tcc` has a working `riscv64` back end, otherwise record that in the ADR (9); with Phase 11 done, a `riscv64-unknown-fastix` LLVM target and native Clang; with Phase 12 done, the NetBSD and seL4-ecosystem driver hosts on `riscv64` (DDE Linux optional). Exit: those phases' test suites pass on `riscv64`.
+  - **13F Real board + upkeep:** boot on one board with upstream seL4 support (choose in 13A from seL4's supported-platform list, e.g. a JH7110 board such as Star64, or a SiFive HiFive board), with the drivers that board needs (UART, timer, storage, network; seL4-ecosystem or NetBSD drivers first, Phase 12 order). `tools/check.sh` runs the QEMU suites for all three architectures (an `--arch` option for quick local runs; the full gate runs all). Record per-architecture sizes and benchmark numbers in `PROGRESS.md`.
+- **Exit Criteria:**
+  - ADR `docs/adr/NNNN-riscv64-port.md` records the address-layout decision, the thread-slot design and its safety proof, the clock source, DMA coherence on the board, and the seL4 version + verification status.
+  - The full headless QEMU test suite passes on `riscv64` with the same test list as `aarch64` (any architecture-only test documented), zero leaks, and 20/20 sequential runs; `aarch64` and `x86_64` still pass everything.
+  - `libc-test`, OPTS, and `pjdfstest` pass rates on `riscv64` match `aarch64` (differences listed with causes); SMP torture test (4 harts, 100+ iterations) with zero deadlocks or corruption.
+  - No architecture-specific code outside `arch/`, `config/`, and musl's per-architecture overlay files (checked by `tools/check_rules.py`); no server or driver source has a RISC-V `#ifdef`.
+  - The Section 1.4 size budgets hold for the `riscv64` image (or a per-architecture budget is recorded in an ADR with measured numbers), and IPC round-trip, `getpid`, `fork`+`exec`, and pipe-throughput numbers are recorded for QEMU (state TCG) and the real board.
+  - On the real board: Fastix boots to a `dash` prompt over the serial console, mounts its disk, and passes the Phase 4 storage tests and the Phase 7 network tests.
 
 ---
 
