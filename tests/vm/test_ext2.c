@@ -330,6 +330,32 @@ static void boot_two(void)
     t_change_more();
 }
 
+static void run_disk_suite(void)
+{
+    int64_t pid = fastix_sys0(FASTIX_SYS_fork);
+    if (pid == 0) {
+        int64_t cfd = v_open("/dev/console", FASTIX_O_RDWR, 0);
+        if (cfd >= 0) {
+            for (int32_t fd = 0; fd < 3; fd++) {
+                if (cfd != fd) {
+                    (void)v_dup3(cfd, fd, 0);
+                }
+            }
+            if (cfd >= 3) {
+                (void)v_close(cfd);
+            }
+        }
+        const char *argv[] = { MNT "/fastix-run", NULL };
+        const char *envp[] = { "PATH=/bin:/mnt/bin", "HOME=/tmp", "TMPDIR=/tmp", NULL };
+        (void)fastix_sys3(FASTIX_SYS_execve, (uint64_t)(uintptr_t)argv[0],
+                          (uint64_t)(uintptr_t)argv, (uint64_t)(uintptr_t)envp);
+        vmtest_exit(127);
+    }
+    int status = -1;
+    bool ok = pid > 0 && vmtest_wait4(pid, &status, 0) == pid && status == FASTIX_W_EXITED(0);
+    vmtest_report("ext2_suite_run", ok);
+}
+
 void run_ext2_tests(void)
 {
     bool ok = v_mkdir(MNT, 0755) == 0;
@@ -340,6 +366,13 @@ void run_ext2_tests(void)
         return;
     }
     struct fastix_stat st;
+    if (v_stat(MNT "/fastix-run", &st, 0) == 0) {
+        kprint_str("vmtest: ext2 disk, running /mnt/fastix-run\n");
+        run_disk_suite();
+        ok = v_umount(MNT) == 0;
+        vmtest_report("ext2_umount_clean_zero_leak", ok);
+        return;
+    }
     if (v_stat(MNT "/fastix-phase1", &st, 0) == 0) {
         kprint_str("vmtest: ext2 disk, second boot\n");
         boot_two();

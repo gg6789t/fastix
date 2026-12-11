@@ -425,6 +425,8 @@ static int t_statfs(struct vnode *root, struct fastix_statfs *out)
     out->f_blocks = fs->max_pages;
     out->f_bfree = avail;
     out->f_bavail = avail;
+    out->f_files = fs->max_pages;
+    out->f_ffree = avail;
     out->f_namelen = FASTIX_NAME_MAX;
     out->f_frsize = PAGE;
     return 0;

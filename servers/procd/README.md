@@ -2,7 +2,7 @@
 
 The seL4 root task and process executive (AGENTS.md 6.3 B).
 
-**Current (Phase 4E):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
+**Current (Phase 5):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
 into shared read-only frames, spawns isolated `devd` (handing over the runtime DTB, Device
 Untypeds, `IRQControl`, a 4 MB RAM untyped, and the shared initramfs mapping), starts PID 1 from
 `/bin/vmtest` in `initramfs.cpio`, starts `vfsd` as a system process (PID 2) with the same
@@ -18,7 +18,8 @@ timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`,
     `thread_create`, `set_tid_address`, `set_tls`, `getpid`/`getppid`/`gettid`,
     `getpgid`/`setpgid`/`getsid`/`setsid`, `get/set{uid,euid,reuid,resuid,gid,egid,regid,resgid}`,
     `umask`, `sched_yield`, `sched_getaffinity`/`setaffinity`, `uname`/`sethostname`/`setdomainname`,
-    `getrlimit`/`setrlimit`/`prlimit64`, `times`, `getrusage`.
+    `getrlimit`/`setrlimit`/`prlimit64` (enforcing `RLIMIT_DATA`, `RLIMIT_NPROC`, and syncing
+    `RLIMIT_NOFILE` to `procinfo` for `vfsd`), `times`, `getrusage`.
   - Memory: `brk`, `mmap` (anonymous and file-backed `MAP_PRIVATE`/`MAP_SHARED`), `munmap`,
     `mprotect`, `msync`, `madvise`, `mremap`.
   - Signals: `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`, `rt_sigreturn`,

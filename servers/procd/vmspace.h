@@ -94,8 +94,8 @@ LIBOS_MUST_CHECK int vms_madvise(struct vmspace *vs, uint64_t addr, uint64_t len
 LIBOS_MUST_CHECK int vms_mremap(struct vmspace *vs, uint64_t old_addr, uint64_t old_len,
                                 uint64_t new_len, uint32_t flags, uint64_t new_addr, uint64_t *out);
 
-/* brk: on success or failure *out is the (possibly unchanged) break; never returns an error. */
-void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t *out);
+/* brk: enforces data_limit on growth; *out is the (possibly unchanged) break. */
+void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t data_limit, uint64_t *out);
 
 /*
  * Handles a page fault. Returns 0 if the access can now proceed, or 1 with the

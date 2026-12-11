@@ -405,12 +405,11 @@ static void vmas_remove_range(struct vmspace *vs, uint64_t start, uint64_t end)
     }
 }
 
-/* Lowest free gap of `size` bytes in the mmap region, or 0 if none. */
-uint64_t vm_find_free(const struct vmspace *vs, uint64_t size)
+static uint64_t find_gap(const struct vmspace *vs, uint64_t lo, uint64_t hi, uint64_t size)
 {
-    uint64_t candidate = FASTIX_MMAP_BASE;
+    uint64_t candidate = lo;
 
-    while (size <= FASTIX_MMAP_END - candidate) {
+    while (candidate < hi && size <= hi - candidate) {
         const struct rnode *n = rtree_next(&vs->vmas, candidate);
         if (n == NULL || n->start >= candidate + size) {
             return candidate;
@@ -418,6 +417,20 @@ uint64_t vm_find_free(const struct vmspace *vs, uint64_t size)
         candidate = n->end;
     }
     return 0;
+}
+
+/* Lowest free gap of `size` bytes: canonical mmap region first, then above brk_end. */
+uint64_t vm_find_free(const struct vmspace *vs, uint64_t size)
+{
+    uint64_t addr = find_gap(vs, FASTIX_MMAP_BASE, FASTIX_MMAP_END, size);
+    if (addr != 0) {
+        return addr;
+    }
+    uint64_t brk_top = vm_page_round(vs->brk_end);
+    if (brk_top < FASTIX_NULL_GUARD_END) {
+        brk_top = FASTIX_NULL_GUARD_END;
+    }
+    return brk_top < FASTIX_MMAP_BASE ? find_gap(vs, brk_top, FASTIX_MMAP_BASE, size) : 0;
 }
 
 bool vm_range_is_free(const struct vmspace *vs, uint64_t start, uint64_t end)
@@ -633,11 +646,14 @@ int vms_mprotect(struct vmspace *vs, uint64_t addr, uint64_t len, uint32_t prot)
     return 0;
 }
 
-void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t *out)
+void vms_brk(struct vmspace *vs, uint64_t addr, uint64_t data_limit, uint64_t *out)
 {
     *out = vs->brk_end;
     if (addr < vs->brk_start || addr > FASTIX_MMAP_BASE) {
         return; /* includes brk(0), the "what is the break" query */
+    }
+    if (addr > vs->brk_end && addr - vs->brk_start > data_limit) {
+        return; /* RLIMIT_DATA prevents growing the heap further */
     }
     uint64_t old_top = vm_page_round(vs->brk_end), new_top = vm_page_round(addr);
     if (new_top > old_top) {

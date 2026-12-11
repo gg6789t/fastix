@@ -35,6 +35,7 @@ struct fastix_procinfo {
     uint32_t gid;
     uint32_t egid;
     uint32_t umask;
+    uint32_t rlim_nofile;
 };
 
 #define FASTIX_VDSO_SHIFT 32

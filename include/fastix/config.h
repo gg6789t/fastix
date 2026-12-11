@@ -36,7 +36,7 @@
 #define FASTIX_SERVER_STACK_SIZE    32768   /* 32 KB per server thread */
 
 /* Signals and FD passing */
-#define FASTIX_SIGQUEUE_MAX      64
+#define FASTIX_SIGQUEUE_MAX      128
 #define FASTIX_SCM_MAX_FD        253
 #define FASTIX_UNIX_INFLIGHT_MAX 4096
 
@@ -48,7 +48,7 @@
 #define FASTIX_PROCD_CSPACE_L1_BITS  8     /* procd CSpace level 1: 256 entries */
 #define FASTIX_PROCD_CSPACE_L2_COUNT 16    /* extra level-2 CNodes (boot CNode size each) */
 #define FASTIX_PROCD_MAX_SLOTS       65536 /* slots procd allocates (L2_COUNT x 4096) */
-#define FASTIX_PROCD_UT_NODES        2048  /* untyped blocks tracked by the buddy allocator */
+#define FASTIX_PROCD_UT_NODES        8192  /* untyped blocks tracked by the buddy allocator */
 #define FASTIX_FRAME_CHUNK_BITS      21    /* user frames are made in 2 MB chunks */
 #define FASTIX_PROCD_OWN_PTS         128   /* page tables for procd's own mappings */
 #define FASTIX_PROCD_SCRATCH_VADDR \

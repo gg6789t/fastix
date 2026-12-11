@@ -95,6 +95,18 @@ struct fastix_stat {
 };
 _Static_assert(sizeof(struct fastix_stat) == 128, "struct stat must match musl AArch64");
 
+/* struct flock for fcntl(F_GETLK/F_SETLK/F_SETLKW), matching musl AArch64. */
+struct fastix_flock {
+    int16_t l_type;
+    int16_t l_whence;
+    int32_t _pad0;
+    int64_t l_start;
+    int64_t l_len;
+    int32_t l_pid;
+    int32_t _pad1;
+};
+_Static_assert(sizeof(struct fastix_flock) == 32, "struct flock must match musl AArch64");
+
 /* struct linux_dirent64 header; the NUL-terminated name follows, records 8-byte aligned. */
 struct fastix_dirent64 {
     uint64_t d_ino;

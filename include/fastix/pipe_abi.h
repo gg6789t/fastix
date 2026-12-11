@@ -20,7 +20,15 @@
 #define FASTIX_F_SETFD         2
 #define FASTIX_F_GETFL         3
 #define FASTIX_F_SETFL         4
+#define FASTIX_F_GETLK         5
+#define FASTIX_F_SETLK         6
+#define FASTIX_F_SETLKW        7
 #define FASTIX_F_DUPFD_CLOEXEC 1030
+
+/* fcntl record lock types (match musl <fcntl.h>) */
+#define FASTIX_F_RDLCK 0
+#define FASTIX_F_WRLCK 1
+#define FASTIX_F_UNLCK 2
 
 #define FASTIX_FD_CLOEXEC 1u
 

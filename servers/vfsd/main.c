@@ -13,6 +13,7 @@
 #include "cpiofs.h"
 #include "devfs.h"
 #include "ext2.h"
+#include "flock.h"
 #include "fsops.h"
 #include "pcache.h"
 #include "procfs.h"
@@ -21,6 +22,7 @@
 
 #define HEAP_BYTES    (1ULL << 30)  /* address space reserved for slab pages (demand-paged) */
 #define ROOT_FS_BYTES (64ULL << 20) /* data limit of the root tmpfs */
+#define SHM_FS_BYTES  (16ULL << 20) /* data limit of /dev/shm tmpfs */
 
 static uint8_t *heap_next, *heap_end;
 static uint32_t current_caller_pid;
@@ -307,6 +309,30 @@ static void init_pcache(void)
     fs_mmap_init();
 }
 
+static int mount_boot_trees(struct vnode *root, const struct cred *root_cred)
+{
+    struct vnode *dev_root = NULL;
+    int err = devfs_new(root_cred, &dev_root);
+    if (err == 0) {
+        err = mount_boot_fs(root, "dev", 3, 0755u, dev_root, "devfs");
+    }
+    if (err == 0) {
+        struct vnode *shm_root = NULL;
+        err = tmpfs_new(SHM_FS_BYTES, 01777u, root_cred, &shm_root);
+        if (err == 0) {
+            err = mount_boot_fs(dev_root, "shm", 3, 01777u, shm_root, "tmpfs");
+        }
+    }
+    if (err == 0) {
+        struct vnode *proc_root = NULL;
+        err = procfs_new(root_cred, &proc_root);
+        if (err == 0) {
+            err = mount_boot_fs(root, "proc", 4, 0555u, proc_root, "procfs");
+        }
+    }
+    return err;
+}
+
 static int setup(void)
 {
     int64_t heap = fastix_sys6(FASTIX_SYS_mmap, 0, HEAP_BYTES, FASTIX_PROT_READ | FASTIX_PROT_WRITE,
@@ -317,6 +343,7 @@ static int setup(void)
     heap_next = (uint8_t *)(uintptr_t)heap;
     heap_end = heap_next + HEAP_BYTES;
     init_pcache();
+    flock_module_init();
     tmpfs_module_init();
     ext2_module_init();
     devfs_module_init();
@@ -338,18 +365,7 @@ static int setup(void)
         }
     }
     if (err == 0) {
-        struct vnode *dev_root = NULL;
-        err = devfs_new(&root_cred, &dev_root);
-        if (err == 0) {
-            err = mount_boot_fs(root, "dev", 3, 0755u, dev_root, "devfs");
-        }
-    }
-    if (err == 0) {
-        struct vnode *proc_root = NULL;
-        err = procfs_new(&root_cred, &proc_root);
-        if (err == 0) {
-            err = mount_boot_fs(root, "proc", 4, 0555u, proc_root, "procfs");
-        }
+        err = mount_boot_trees(root, &root_cred);
     }
     if (err == 0) {
         err = clients_init(root);

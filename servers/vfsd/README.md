@@ -10,11 +10,12 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
 - **How it runs:** `procd` starts it as a system process (PID 2) with `initramfs.cpio` mapped
   read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 128 MB page-cache window at
   `FASTIX_VFSD_PCACHE_BASE`. At startup `vfsd` initializes the unified page cache, unpacks
-  `initramfs.cpio` into the root `tmpfs`, mounts `devfs` on `/dev` and `procfs` on `/proc`, then
-  serves client calls and pulls `procd` work items.
+  `initramfs.cpio` into the root `tmpfs`, mounts `devfs` on `/dev`, a writable 16 MB `tmpfs` on
+  `/dev/shm`, and `procfs` on `/proc`, then serves client calls and pulls `procd` work items.
 - **Client calls** (label = `FASTIX_SYS_*`, Linux argument order, pointers must point into
   the caller's I/O window): `openat`, `close`, `read`, `write`, `pread64`, `pwrite64`, `lseek`,
-  `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`), `ioctl` (`FIOCLEX`/`FIONCLEX`/
+  `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`, `F_GETLK/F_SETLK/F_SETLKW`),
+  `ioctl` (`FIOCLEX`/`FIONCLEX`/
   `FIONBIO`/`FIONREAD`; `-ENOTTY` for TTY requests until Phase 6), `fsync`, `fdatasync`, `sync`,
   `syncfs`, `fstat`, `newfstatat`, `statfs`, `fstatfs`, `getdents64`, `ftruncate`, `truncate`,
   `fchmod`, `fchmodat`, `fchown`, `fchownat`, `utimensat` (incl. `futimens`), `faccessat`,
@@ -30,7 +31,8 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
   and `procfs` queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`); to isolated
   Rank 20 drivers (`uart_pl011`, `virtio_rng`, `virtio_blk` with direct page-cache DMA) from `devfs`.
 - **Files:** `main.c` (loop, boot setup, pcache backend, memory, I/O window checks), `client.c`
-  (clients, FD tables, OFDs, exported FD table), `pcache.c` (host-testable unified page cache with
+  (clients, FD tables with `RLIMIT_NOFILE`, OFDs, exported FD table), `flock.c` (POSIX advisory
+  record locks), `pcache.c` (host-testable unified page cache with
   per-vnode radix trees, LRU eviction, and dirty writeback), `fs_path.c` / `fs_file.c` / `fs_attr.c`
   (the calls, `fs_exec_load`, `fsync`/`sync`, `ioctl`/`statfs`/`utimensat`/`fchown`/`getrandom`,
   and `MMAP_*`/`MSYNC` handlers), `namei.c` (path walk), `vnode.c`

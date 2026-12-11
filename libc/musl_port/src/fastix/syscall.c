@@ -27,6 +27,7 @@ enum {
     FX_OFF_SI_TIMERID = offsetof(struct fastix_siginfo, si_timerid),
 };
 
+#include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -77,9 +78,20 @@ _Static_assert(FASTIX_ENOSYS == 38, "clone.s ENOSYS constant");
 _Static_assert(sizeof(struct utsname) == sizeof(struct fastix_utsname), "utsname size");
 _Static_assert(sizeof(struct rlimit) == sizeof(struct fastix_rlimit), "rlimit size");
 _Static_assert(RLIM_NLIMITS == FASTIX_RLIM_NLIMITS && RLIM_INFINITY == FASTIX_RLIM_INFINITY &&
-                   RLIMIT_STACK == FASTIX_RLIMIT_STACK && RLIMIT_NOFILE == FASTIX_RLIMIT_NOFILE &&
+                   RLIMIT_DATA == FASTIX_RLIMIT_DATA && RLIMIT_STACK == FASTIX_RLIMIT_STACK &&
+                   RLIMIT_NPROC == FASTIX_RLIMIT_NPROC && RLIMIT_NOFILE == FASTIX_RLIMIT_NOFILE &&
                    RLIMIT_AS == FASTIX_RLIMIT_AS,
                "rlimit constants");
+_Static_assert(sizeof(struct flock) == sizeof(struct fastix_flock) &&
+                   offsetof(struct flock, l_type) == offsetof(struct fastix_flock, l_type) &&
+                   offsetof(struct flock, l_whence) == offsetof(struct fastix_flock, l_whence) &&
+                   offsetof(struct flock, l_start) == offsetof(struct fastix_flock, l_start) &&
+                   offsetof(struct flock, l_len) == offsetof(struct fastix_flock, l_len) &&
+                   offsetof(struct flock, l_pid) == offsetof(struct fastix_flock, l_pid) &&
+                   F_GETLK == FASTIX_F_GETLK && F_SETLK == FASTIX_F_SETLK &&
+                   F_SETLKW == FASTIX_F_SETLKW && F_RDLCK == FASTIX_F_RDLCK &&
+                   F_WRLCK == FASTIX_F_WRLCK && F_UNLCK == FASTIX_F_UNLCK,
+               "flock ABI");
 _Static_assert(sizeof(struct tms) == sizeof(struct fastix_tms), "tms size");
 _Static_assert(offsetof(struct rusage, ru_nivcsw) + sizeof(long) == sizeof(struct fastix_rusage) &&
                    offsetof(struct rusage, ru_maxrss) ==

@@ -471,7 +471,7 @@ static enum outcome handle_syscall(struct call *c)
         c->ret[0] = proc_umask(p, (uint32_t)c->arg[0]);
         return OUT_REPLY;
     case FASTIX_SYS_brk:
-        vms_brk(p->vs, c->arg[0], &c->ret[0]);
+        vms_brk(p->vs, c->arg[0], p->rlim[FASTIX_RLIMIT_DATA].rlim_cur, &c->ret[0]);
         return OUT_REPLY;
     case FASTIX_SYS_mmap: /* addr, len, prot, flags, fd, offset */
         if (!(c->arg[3] & FASTIX_MAP_ANONYMOUS)) {

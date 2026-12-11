@@ -132,5 +132,7 @@ void run_libc_tests(void)
               "libc_spawn: 20 checks, 0 failed\n");
     t_program("musl_sys5d_ioctl_uname_random_rlimit_rusage_statfs_utime_chown_mremap_zero_leak",
               "/bin/libc_sys5d", "libc_sys5d: 82 checks, 0 failed\n");
+    t_program("musl_5f_flock_devshm_statvfs_rlimits_sigfork_zero_leak", "/bin/libc_5f",
+              "libc_5f: 26 checks, 0 failed\n");
     t_fdcache();
 }

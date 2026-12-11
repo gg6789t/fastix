@@ -482,6 +482,14 @@ static int run_sigwait_workers(int to_worker)
 
 static void t_sigtimedwait_threads(void)
 {
+    /* Fault BSS pages for worker stacks and result slots before snapshotting zero-leak stats. */
+    for (int i = 0; i < 2; i++) {
+        sw_ret[i] = 0;
+        sw_code[i] = 0;
+        for (size_t off = 0; off < THREAD_STACK; off += PAGE) {
+            thr_stacks[i][off] = 0;
+        }
+    }
     struct vm_test_stats before = vmtest_get_stats();
     uint64_t usr1 = fastix_sig_bit(FASTIX_SIGUSR1);
     struct fastix_siginfo si;

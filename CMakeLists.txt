@@ -175,8 +175,9 @@ fastix_libc_program(libc_sigwin tests/libc/libc_sigwin.c)
 fastix_libc_program(libc_pthread tests/libc/libc_pthread.c)
 fastix_libc_program(libc_spawn tests/libc/libc_spawn.c)
 fastix_libc_program(libc_sys5d tests/libc/libc_sys5d.c)
+fastix_libc_program(libc_5f tests/libc/libc_5f.c)
 fastix_libc_program(libc_fdcache tests/libc/libc_fdcache.c)
-set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin libc_pthread libc_spawn libc_sys5d
+set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin libc_pthread libc_spawn libc_sys5d libc_5f
     libc_fdcache)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
@@ -237,6 +238,7 @@ add_executable(vfsd
     servers/vfsd/ext2_file.c
     servers/vfsd/ext2_inode.c
     servers/vfsd/ext2_super.c
+    servers/vfsd/flock.c
     servers/vfsd/fs_attr.c
     servers/vfsd/fs_file.c
     servers/vfsd/fs_path.c

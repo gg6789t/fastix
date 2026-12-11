@@ -7,6 +7,7 @@
  *   0x200: __fastix_sigreturn (restores q0..q31, fpsr, fpcr; calls rt_sigreturn)
  */
 #include <arch/sel4_sysno.h>
+#include <fastix/cspace.h>
 #include <fastix/signal_abi.h>
 
     .section .rodata.vdso_code, "a"
@@ -87,7 +88,17 @@ arch_vdso_code_start:
     ldr     w11, [x9, #FASTIX_FPU_FPCR_OFF]
     msr     fpsr, x10
     msr     fpcr, x11
-    ldr     x0, [sp, #FASTIX_SIGFRAME_EP_OFF]
+    /* Compute current thread's procd endpoint from tpidrro_el0 (survives fork() inside handler). */
+    mrs     x0, tpidrro_el0
+    cbnz    x0, 2f
+    mov     x0, #FASTIX_CAP_PROCD_EP_MAIN
+    lsl     x0, x0, #FASTIX_CSPACE_L2_BITS
+    b       3f
+2:
+    mov     x10, #FASTIX_CAP_THREAD_CNODE
+    lsl     x0, x0, #1
+    orr     x0, x0, x10, lsl #FASTIX_CSPACE_L2_BITS
+3:
     movz    x1, #(FASTIX_SIGRETURN_MSGINFO & 0xFFFF)
     movk    x1, #((FASTIX_SIGRETURN_MSGINFO >> 16) & 0xFFFF), lsl #16
     mov     x2, sp

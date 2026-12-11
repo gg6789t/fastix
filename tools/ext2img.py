@@ -14,6 +14,8 @@ inodes and directories really use, blocks used twice, i_blocks, directory entrie
 Exit status 0 = consistent; 1 = problems (printed one per line).
 """
 import argparse
+import os
+import stat
 import struct
 import sys
 
@@ -397,17 +399,29 @@ class Builder:
 
     def new_ino(self):
         ino = max(self.inode_used) + 1
+        if ino > self.ipg * self.groups:
+            raise SystemExit("out of inodes")
         self.inode_used.add(ino)
         return ino
 
-    def dir_block(self, entries):
-        out, off = bytearray(self.bs), 0
-        for k, (name, ino, ftype) in enumerate(entries):
+    def dir_blocks(self, entries):
+        out = bytearray()
+        blk = bytearray(self.bs)
+        off, last_off = 0, -1
+        for name, ino, ftype in entries:
             nb = name.encode()
-            rec = self.bs - off if k == len(entries) - 1 else (8 + len(nb) + 3) & ~3
-            struct.pack_into("<IHBB", out, off, ino, rec, len(nb), ftype)
-            out[off + 8:off + 8 + len(nb)] = nb
-            off += rec
+            need = (8 + len(nb) + 3) & ~3
+            if off + need > self.bs:
+                struct.pack_into("<H", blk, last_off + 4, self.bs - last_off)
+                out += blk
+                blk = bytearray(self.bs)
+                off = 0
+            struct.pack_into("<IHBB", blk, off, ino, need, len(nb), ftype)
+            blk[off + 8:off + 8 + len(nb)] = nb
+            last_off = off
+            off += need
+        struct.pack_into("<H", blk, last_off + 4, self.bs - last_off)
+        out += blk
         return bytes(out)
 
     def add_entry(self, parent, name, ino, ftype):
@@ -416,31 +430,58 @@ class Builder:
     def finish_dirs(self):
         for ino, entries in self.dirs.items():
             nsub = sum(1 for e in entries[2:] if e[2] == 2)
-            ptrs, n = self.write_data(self.dir_block(entries))
+            raw = self.dir_blocks(entries)
+            ptrs, n = self.write_data(raw)
             mode = S_IFDIR | (0o700 if entries[2:3] == [] and ino == FIRST_INO else 0o755)
-            self.put_inode(ino, mode, 2 + nsub, self.bs, ptrs, n)
+            self.put_inode(ino, mode, 2 + nsub, len(raw), ptrs, n)
+
+    def add_tree_item(self, names, path, kind, data, mode=0o644):
+        parent, _, name = path.rpartition("/")
+        ino = self.new_ino()
+        if kind == "dir":
+            self.dirs[ino] = [(".", ino, 2), ("..", names[parent], 2)]
+            names[path] = ino
+            self.add_entry(names[parent], name, ino, 2)
+        elif kind == "file":
+            ptrs, n = self.write_data(data)
+            self.put_inode(ino, S_IFREG | mode, 1, len(data), ptrs, n)
+            self.add_entry(names[parent], name, ino, 1)
+        elif len(data) < 60:
+            ptrs = list(struct.unpack("<15I", data.ljust(60, b"\0")))
+            self.put_inode(ino, S_IFLNK | 0o777, 1, len(data), ptrs, 0)
+            self.add_entry(names[parent], name, ino, 7)
+        else:
+            ptrs, n = self.write_data(data)
+            self.put_inode(ino, S_IFLNK | 0o777, 1, len(data), ptrs, n)
+            self.add_entry(names[parent], name, ino, 7)
 
     def populate(self):
         names = {"": ROOT_INO}
         for path, kind, data in POPULATE:
-            parent, _, name = path.rpartition("/")
-            ino = self.new_ino()
-            if kind == "dir":
-                self.dirs[ino] = [(".", ino, 2), ("..", names[parent], 2)]
-                names[path] = ino
-                self.add_entry(names[parent], name, ino, 2)
-            elif kind == "file":
-                ptrs, n = self.write_data(data)
-                self.put_inode(ino, S_IFREG | 0o644, 1, len(data), ptrs, n)
-                self.add_entry(names[parent], name, ino, 1)
-            elif len(data) < 60:
-                ptrs = list(struct.unpack("<15I", data.ljust(60, b"\0")))
-                self.put_inode(ino, S_IFLNK | 0o777, 1, len(data), ptrs, 0)
-                self.add_entry(names[parent], name, ino, 7)
-            else:
-                ptrs, n = self.write_data(data)
-                self.put_inode(ino, S_IFLNK | 0o777, 1, len(data), ptrs, n)
-                self.add_entry(names[parent], name, ino, 7)
+            self.add_tree_item(names, path, kind, data)
+
+    def populate_dir(self, root_dir):
+        names = {"": ROOT_INO}
+        for cur, dirs, files in os.walk(root_dir):
+            dirs.sort()
+            files.sort()
+            rel = os.path.relpath(cur, root_dir)
+            prefix = "" if rel == "." else rel.replace(os.sep, "/") + "/"
+            for d in dirs:
+                full = os.path.join(cur, d)
+                if os.path.islink(full):
+                    self.add_tree_item(names, prefix + d, "link", os.readlink(full).encode())
+                else:
+                    self.add_tree_item(names, prefix + d, "dir", None)
+            for fn in files:
+                full = os.path.join(cur, fn)
+                if os.path.islink(full):
+                    self.add_tree_item(names, prefix + fn, "link", os.readlink(full).encode())
+                else:
+                    st = os.lstat(full)
+                    mode = 0o755 if (st.st_mode & 0o111) else 0o644
+                    with open(full, "rb") as f:
+                        self.add_tree_item(names, prefix + fn, "file", f.read(), mode)
 
     def bitmaps_and_super(self):
         free_b_total = free_i_total = 0
@@ -487,7 +528,7 @@ class Builder:
         sb[120:126] = b"fastix"
         return bytes(sb)
 
-    def build(self, populate):
+    def build(self, populate, from_dir=None):
         self.dirs[ROOT_INO] = [(".", ROOT_INO, 2), ("..", ROOT_INO, 2)]
         lf = FIRST_INO
         self.inode_used.add(lf)
@@ -495,6 +536,8 @@ class Builder:
         self.add_entry(ROOT_INO, "lost+found", lf, 2)
         if populate:
             self.populate()
+        if from_dir:
+            self.populate_dir(from_dir)
         self.finish_dirs()
         self.bitmaps_and_super()
         return bytes(self.raw)
@@ -509,6 +552,7 @@ def main():
     mk.add_argument("--block-size", type=int, default=1024, choices=(1024, 2048, 4096))
     mk.add_argument("--inode-size", type=int, default=256, choices=(128, 256))
     mk.add_argument("--populate", action="store_true")
+    mk.add_argument("--from-dir", default=None)
     ck = sub.add_parser("check")
     ck.add_argument("image")
     ck.add_argument("--expect-clean", action="store_true")
@@ -519,7 +563,8 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == "mkfs":
-        raw = Builder(args.size, args.block_size, args.inode_size).build(args.populate)
+        raw = Builder(args.size, args.block_size, args.inode_size).build(args.populate,
+                                                                         args.from_dir)
         with open(args.image, "wb") as f:
             f.write(raw)
         return 0

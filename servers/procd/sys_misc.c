@@ -156,6 +156,9 @@ static int do_prlimit64(struct proc *caller, uint32_t pid, uint64_t res, uint64_
     }
     if (new_u != 0) {
         target->rlim[res] = next;
+        if (res == FASTIX_RLIMIT_NOFILE) {
+            proc_sync_info(target);
+        }
     }
     return 0;
 }

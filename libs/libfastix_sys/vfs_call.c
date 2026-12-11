@@ -363,6 +363,23 @@ int64_t sys_fd_rw(uint32_t nr, int32_t fd, void *buf, uint64_t len)
     return -FASTIX_EBADF;
 }
 
+static int64_t sys_fcntl_lock(const uint64_t a[6])
+{
+    if (a[2] == 0) {
+        return -FASTIX_EFAULT;
+    }
+    fastix_win_enter();
+    struct fastix_flock *w = (struct fastix_flock *)fastix_iowin();
+    __builtin_memcpy(w, (const void *)(uintptr_t)a[2], sizeof(*w));
+    uint64_t m[3] = { a[0], a[1], (uint64_t)(uintptr_t)w };
+    int64_t r = fastix_vfs(FASTIX_SYS_fcntl, 3, m, NULL);
+    if (r == 0 && a[1] == FASTIX_F_GETLK) {
+        __builtin_memcpy((void *)(uintptr_t)a[2], w, sizeof(*w));
+    }
+    fastix_win_leave();
+    return r;
+}
+
 static int64_t sys_ioctl(const uint64_t a[6])
 {
     uint64_t req = a[1];
@@ -444,6 +461,11 @@ int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
     case FASTIX_SYS_preadv:
     case FASTIX_SYS_pwritev:
         return vec_rw(nr, a);
+    case FASTIX_SYS_fcntl:
+        if (a[1] == FASTIX_F_GETLK || a[1] == FASTIX_F_SETLK || a[1] == FASTIX_F_SETLKW) {
+            return sys_fcntl_lock(a);
+        }
+        break;
     case FASTIX_SYS_ioctl:
         return sys_ioctl(a);
     case FASTIX_SYS_getrandom:

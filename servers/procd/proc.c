@@ -140,6 +140,7 @@ void proc_sync_info(struct proc *p)
     (void)frame_read(p->procinfo, 0, &cur, sizeof(cur));
     uint32_t seq = atomic_load_explicit(&cur.seq, memory_order_relaxed);
     seq = (seq & ~1u) + 2u; /* even version number; single-writer procd updates atomically */
+    uint64_t nf = p->rlim[FASTIX_RLIMIT_NOFILE].rlim_cur;
     struct fastix_procinfo next = {
         .seq = seq,
         .pid = p->pid,
@@ -151,6 +152,7 @@ void proc_sync_info(struct proc *p)
         .gid = p->gid,
         .egid = p->egid,
         .umask = p->umask,
+        .rlim_nofile = nf > FASTIX_DEFAULT_NOFILE ? FASTIX_DEFAULT_NOFILE : (uint32_t)nf,
     };
     (void)frame_write(p->procinfo, 0, &next, sizeof(next), false);
 }
@@ -170,6 +172,9 @@ static int pid_alloc(uint32_t *pid)
 
 static int proc_alloc(struct proc *parent, uint32_t ppid, struct proc **out)
 {
+    if (parent != NULL && n_procs >= parent->rlim[FASTIX_RLIMIT_NPROC].rlim_cur) {
+        return -FASTIX_EAGAIN;
+    }
     uint32_t pid;
     int err = pid_alloc(&pid);
     if (err != 0) {

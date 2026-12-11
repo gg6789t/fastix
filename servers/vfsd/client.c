@@ -7,6 +7,7 @@
 #include <libos/mem.h>
 
 #include "client.h"
+#include "flock.h"
 #include "fsops.h"
 #include "vfsd.h"
 
@@ -77,21 +78,27 @@ static const struct fastix_procinfo *info_of(const struct client *c)
 }
 
 struct ids {
-    uint32_t uid, euid, gid, egid, umask;
+    uint32_t uid, euid, gid, egid, umask, rlim_nofile;
 };
 
-/* Reads the client's procinfo under its seqlock (procd updates it on setuid/umask). */
+/* Reads the client's procinfo under its seqlock (procd updates it on setuid/umask/rlimit). */
 static struct ids read_ids(const struct client *c)
 {
     const struct fastix_procinfo *pi = info_of(c);
     for (;;) {
         uint32_t s1 = atomic_load_explicit(&pi->seq, memory_order_acquire);
-        struct ids r = { pi->uid, pi->euid, pi->gid, pi->egid, pi->umask };
+        struct ids r = { pi->uid, pi->euid, pi->gid, pi->egid, pi->umask, pi->rlim_nofile };
         atomic_thread_fence(memory_order_acquire);
         if ((s1 & 1u) == 0 && atomic_load_explicit(&pi->seq, memory_order_relaxed) == s1) {
             return r;
         }
     }
+}
+
+static int64_t client_nofile(const struct client *c)
+{
+    uint32_t lim = read_ids(c).rlim_nofile;
+    return lim > NOFILE ? NOFILE : (int64_t)lim;
 }
 
 struct cred client_cred(const struct client *c)
@@ -156,7 +163,8 @@ struct ofd *fd_get(const struct client *c, int64_t fd)
 
 int fd_install(struct client *c, struct ofd *o, int64_t min_fd, bool cloexec)
 {
-    for (int64_t fd = min_fd < 0 ? 0 : min_fd; fd < NOFILE; fd++) {
+    int64_t lim = client_nofile(c);
+    for (int64_t fd = min_fd < 0 ? 0 : min_fd; fd < lim; fd++) {
         if (c->fds[fd] == NULL) {
             fd_set(c, fd, o, cloexec);
             return (int)fd;
@@ -193,12 +201,20 @@ void ofd_put(struct ofd *o)
 
 /* ---- FD syscalls ---- */
 
+static void close_ofd(struct client *c, struct ofd *o)
+{
+    if (o->owner == FASTIX_OWNER_VFSD && o->v != NULL) {
+        flock_release_pid(o->v, c->pid);
+    }
+    ofd_put(o);
+}
+
 int64_t sys_close(struct client *c, int64_t fd)
 {
     if (fd_get(c, fd) == NULL) {
         return -FASTIX_EBADF;
     }
-    ofd_put(fd_clear(c, fd));
+    close_ofd(c, fd_clear(c, fd));
     return 0;
 }
 
@@ -222,14 +238,14 @@ int64_t sys_dup3(struct client *c, int64_t oldfd, int64_t newfd, uint64_t flags)
         return -FASTIX_EINVAL;
     }
     struct ofd *o = fd_get(c, oldfd);
-    if (o == NULL || newfd < 0 || newfd >= NOFILE) {
+    if (o == NULL || newfd < 0 || newfd >= client_nofile(c)) {
         return -FASTIX_EBADF;
     }
     o->refs++;
     struct ofd *prev = c->fds[newfd] != NULL ? fd_clear(c, newfd) : NULL;
     fd_set(c, newfd, o, (flags & FASTIX_O_CLOEXEC) != 0);
     if (prev != NULL) {
-        ofd_put(prev);
+        close_ofd(c, prev);
     }
     return newfd;
 }
@@ -243,6 +259,21 @@ static int64_t setfl(struct ofd *o, uint64_t arg)
         (void)procd_call(FASTIX_SRV_OBJ_SETFL, 2, mr);
     }
     return 0;
+}
+
+static int64_t fcntl_lock(struct client *c, struct ofd *o, uint64_t cmd, uint64_t arg)
+{
+    if (o->owner != FASTIX_OWNER_VFSD || o->v == NULL) {
+        return -FASTIX_EINVAL;
+    }
+    struct fastix_flock *fl = uptr(c->slot, arg, sizeof(*fl));
+    if (fl == NULL) {
+        return -FASTIX_EFAULT;
+    }
+    if (cmd == FASTIX_F_GETLK) {
+        return flock_get(o->v, c->pid, o->pos, fl);
+    }
+    return flock_set(o->v, c->pid, o->pos, o->flags, fl);
 }
 
 int64_t sys_fcntl(struct client *c, int64_t fd, uint64_t cmd, uint64_t arg)
@@ -261,9 +292,13 @@ int64_t sys_fcntl(struct client *c, int64_t fd, uint64_t cmd, uint64_t arg)
         return o->flags;
     case FASTIX_F_SETFL:
         return setfl(o, arg);
+    case FASTIX_F_GETLK:
+    case FASTIX_F_SETLK:
+    case FASTIX_F_SETLKW:
+        return fcntl_lock(c, o, cmd, arg);
     case FASTIX_F_DUPFD:
     case FASTIX_F_DUPFD_CLOEXEC: {
-        if (arg >= NOFILE) {
+        if (arg >= (uint64_t)client_nofile(c)) {
             return -FASTIX_EINVAL;
         }
         o->refs++;
@@ -310,7 +345,7 @@ static void close_all(struct client *c, bool only_cloexec)
 {
     for (int64_t fd = 0; fd < NOFILE; fd++) {
         if (c->fds[fd] != NULL && (!only_cloexec || fd_cloexec(c, fd))) {
-            ofd_put(fd_clear(c, fd));
+            close_ofd(c, fd_clear(c, fd));
         }
     }
 }
