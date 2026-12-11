@@ -12,6 +12,7 @@
 .hidden __cp_cancel
 .hidden __cancel
 .hidden __fastix_cp_prep
+.hidden __fastix_cp_stale_fd
 .global __syscall_cp_asm
 .hidden __syscall_cp_asm
 .type   __syscall_cp_asm,%function
@@ -64,6 +65,16 @@ __cp_end:
 	mov x0,x2
 	cmn x0,#4094
 	b.eq .Lprocd_retry
+	cmn x0,#4095
+	b.eq .Lstale_fd
 	ret
+.Lstale_fd:
+	// x3 = MR1 (new_owner from procd), x16 = nr (plan->mr[3]), x13..x15 = fd, buf, len.
+	mov x4,x3
+	mov x0,x16
+	mov x1,x13
+	mov x2,x14
+	mov x3,x15
+	b __fastix_cp_stale_fd
 __cp_cancel:
 	b __cancel

@@ -282,8 +282,8 @@ static inline int64_t fastix_fd_try_rw(uint64_t nr, int32_t fd, void *buf, uint6
 }
 
 /*
- * read(2)/write(2) for any FD: vfsd first; if procd owns the FD, the call is repeated at procd
- * with the caller's buffer. Phase 5 adds an FD-owner cache to skip the detour.
+ * read(2)/write(2) for standalone callers (vmtest): vfsd first, retrying at procd on -ESTALEFD.
+ * musl programs use libfastix_sys's cached sys_fd_rw/fastix_syscall_cp_prep to skip the detour.
  */
 static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len)
 {

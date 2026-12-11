@@ -261,6 +261,13 @@ struct vfs_counts v_counts(void)
     return (struct vfs_counts){ more[0], more[1], more[2], more[3], more[4] };
 }
 
+uint64_t v_stale_count(void)
+{
+    uint64_t more[FASTIX_CALL_MORE];
+    (void)fastix_vfs(FASTIX_VFS_TEST_STATS, 0, NULL, more);
+    return more[5];
+}
+
 int v_same_counts(struct vfs_counts a, struct vfs_counts b)
 {
     if (a.clients == b.clients && a.ofds == b.ofds && a.nodes == b.nodes && a.pages == b.pages &&

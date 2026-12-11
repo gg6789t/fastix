@@ -53,6 +53,7 @@ struct vfs_counts {
     uint64_t clients, ofds, nodes, pages, proc_nodes;
 };
 struct vfs_counts v_counts(void);
+uint64_t v_stale_count(void);
 int v_same_counts(struct vfs_counts a, struct vfs_counts b);
 
 int str_same(const char *a, const char *b);

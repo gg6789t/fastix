@@ -70,6 +70,7 @@ _Static_assert(CLONE_SETTLS == FASTIX_CLONE_SETTLS &&
                    CLONE_CHILD_SETTID == FASTIX_CLONE_CHILD_SETTID,
                "CLONE_* thread flags");
 _Static_assert(FASTIX_EPAGEIN == 4094, "syscall_cp.s EPAGEIN constant");
+_Static_assert(FASTIX_ESTALEFD == 4095, "syscall_cp.s ESTALEFD constant");
 _Static_assert(FASTIX_ENOSYS == 38, "clone.s ENOSYS constant");
 
 /* Prove musl's Step 5D structs and constants match include/fastix/. */
@@ -360,6 +361,13 @@ __fastix_cp_prep(long n, const uint64_t a[6], struct fastix_cp_plan *plan, int64
         return 0;
     }
     return fastix_syscall_cp_prep(fnr, a, plan, done_res);
+}
+
+/* Tail-called from syscall_cp.s when a cached procd read/write hits -FASTIX_ESTALEFD. */
+__attribute__((visibility("hidden"))) long __fastix_cp_stale_fd(uint32_t nr, int32_t fd, void *buf,
+                                                                uint64_t len, uint32_t new_owner)
+{
+    return (long)fastix_cp_stale_fd(nr, fd, buf, len, new_owner);
 }
 
 /* Called from clone.s for CLONE_THREAD (pthread_create). */

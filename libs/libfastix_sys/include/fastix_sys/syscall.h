@@ -29,6 +29,9 @@ int64_t fastix_syscall(uint32_t nr, const uint64_t a[6]);
 int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_plan *plan,
                            int64_t *done_res);
 
+/* Handles a stale FD-owner hint after syscall_cp's direct procd svc #0 returns -FASTIX_ESTALEFD. */
+int64_t fastix_cp_stale_fd(uint32_t nr, int32_t fd, void *buf, uint64_t len, uint32_t new_owner);
+
 /* Creates a thread in procd (7-arg FASTIX_SYS_thread_create, incl. optional ptid pointer). */
 int64_t fastix_thread_create(uint64_t entry, uint64_t stack, uint64_t arg, uint64_t tls,
                              uint64_t ctid, uint32_t flags, uint64_t ptid);

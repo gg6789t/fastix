@@ -160,6 +160,9 @@ static void pc_be_wrprotect(void *ctx, uint64_t mmap_id, uint64_t page_idx)
 
 /* ---- calls from clients ---- */
 
+#ifdef FASTIX_TEST_HOOKS
+static uint64_t vfs_stale_replies;
+
 static int64_t test_stats(void)
 {
     work_drain();
@@ -169,6 +172,7 @@ static int64_t test_stats(void)
     seL4_SetMR(3, ts.nodes + ext2_live_nodes());
     seL4_SetMR(4, ts.pages);
     seL4_SetMR(5, procfs_live_nodes());
+    seL4_SetMR(6, vfs_stale_replies);
     return 0;
 }
 
@@ -183,6 +187,7 @@ static int64_t test_pcache_stats(void)
     seL4_SetMR(5, ps.misses);
     return 0;
 }
+#endif
 
 static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], uint32_t *owner)
 {
@@ -253,12 +258,17 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     current_caller_pid = 0;
     seL4_SetMR(0, (uint64_t)r);
     if (r == -FASTIX_ESTALEFD) {
+#ifdef FASTIX_TEST_HOOKS
+        vfs_stale_replies++;
+#endif
         seL4_SetMR(1, owner);
         return 2;
     }
 #ifdef FASTIX_TEST_HOOKS
-    if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_STATS ||
-        seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_PCACHE_STATS) {
+    if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_STATS) {
+        return 7;
+    }
+    if (seL4_MessageInfo_get_label(info) == FASTIX_VFS_TEST_PCACHE_STATS) {
         return 6;
     }
 #endif

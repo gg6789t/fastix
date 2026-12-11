@@ -97,6 +97,27 @@ static void t_program(const char *name, const char *path, const char *want)
     vmtest_report(name, ok);
 }
 
+/* Runs libc_fdcache and also verifies vfsd saw almost zero -ESTALEFD detours (>3300 pipe calls). */
+static void t_fdcache(void)
+{
+    static struct run r;
+    const char *want = "libc_fdcache: 22 checks, 0 failed\n";
+    bool ok = run_capture("/bin/libc_fdcache", &r) && expect(&r, want, 0);
+    struct vm_test_stats pbefore = vmtest_get_stats();
+    struct vfs_counts vbefore = v_counts();
+    uint64_t stale_before = v_stale_count();
+    ok &= run_capture("/bin/libc_fdcache", &r) && expect(&r, want, 0);
+    uint64_t stale_delta = v_stale_count() - stale_before;
+    kprint_str("  libc_fdcache vfsd stale detours=");
+    kprint_u64(stale_delta);
+    kprint_str("\n");
+    if (stale_delta > 64u) {
+        ok = false;
+    }
+    ok &= v_same_counts(vbefore, v_counts()) && vmtest_same_stats(pbefore, vmtest_get_stats());
+    vmtest_report("musl_fdcache_direct_pipe_eventfd_vfork_self_heal_zero_leak", ok);
+}
+
 void run_libc_tests(void)
 {
     t_program("musl_hello_printf_long_double_zero_leak", "/bin/libc_hello",
@@ -111,4 +132,5 @@ void run_libc_tests(void)
               "libc_spawn: 20 checks, 0 failed\n");
     t_program("musl_sys5d_ioctl_uname_random_rlimit_rusage_statfs_utime_chown_mremap_zero_leak",
               "/bin/libc_sys5d", "libc_sys5d: 82 checks, 0 failed\n");
+    t_fdcache();
 }
