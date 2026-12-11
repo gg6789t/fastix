@@ -15,6 +15,7 @@
 #include <fastix/cspace.h>
 #include <fastix/errno.h>
 #include <fastix/vdso.h>
+#include <fastix/signal_abi.h>
 #include <fastix/vfs_proto.h>
 #include <fastix/vspace.h>
 #include <sel4/sel4.h>
@@ -225,6 +226,37 @@ static inline int64_t fastix_vfs5(uint64_t nr, uint64_t a0, uint64_t a1, uint64_
     return fastix_vfs(nr, 5, a, NULL);
 }
 
+/* This thread's flags in its IPC buffer page (fastix/vspace.h). */
+static inline volatile struct fastix_tflags *fastix_tflags(void)
+{
+    return (volatile struct fastix_tflags *)((uintptr_t)fastix_ipcbuf() + FASTIX_TFLAGS_OFF);
+}
+
+/*
+ * Marks this thread's I/O window in use. Until fastix_win_leave(), procd starts no signal
+ * handler on the thread, so a handler's own file calls cannot overwrite the window. Make no
+ * procd call in between: the window section must not block in procd.
+ */
+static inline void fastix_win_enter(void)
+{
+    fastix_tflags()->win_busy = 1;
+    atomic_thread_fence(memory_order_seq_cst);
+}
+
+/* Ends a window section and asks procd for any signal it held back meanwhile. */
+static inline void fastix_win_leave(void)
+{
+    volatile struct fastix_tflags *f = fastix_tflags();
+    atomic_thread_fence(memory_order_seq_cst);
+    f->win_busy = 0;
+    atomic_thread_fence(memory_order_seq_cst);
+    if (f->sig_deferred != 0) {
+        f->sig_deferred = 0;
+        /* A no-op call: procd runs pending handlers before it replies. */
+        (void)fastix_sys3(FASTIX_SYS_rt_sigprocmask, FASTIX_SIG_BLOCK, 0, 0);
+    }
+}
+
 /*
  * read(2)/write(2) for any FD: asks vfsd first (copying through the I/O window, at most one
  * window per call), and if vfsd answers that procd owns the FD (pipes, eventfds), repeats the
@@ -235,16 +267,18 @@ static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t 
     uint64_t more[FASTIX_CALL_MORE];
     uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
     void *win = fastix_iowin();
+    fastix_win_enter();
     if (nr == FASTIX_SYS_write) {
         __builtin_memcpy(win, buf, (size_t)n);
     }
     uint64_t a[3] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)win, n };
     int64_t r = fastix_vfs(nr, 3, a, more);
-    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
-        return fastix_sys3(nr, (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)buf, len);
-    }
     if (nr == FASTIX_SYS_read && r > 0) {
         __builtin_memcpy(buf, win, (size_t)r);
+    }
+    fastix_win_leave();
+    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
+        return fastix_sys3(nr, (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)buf, len);
     }
     return r;
 }

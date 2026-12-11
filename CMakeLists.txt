@@ -170,7 +170,8 @@ set_target_properties(fastix_sys PROPERTIES
 add_subdirectory(libc)
 fastix_libc_program(libc_hello tests/libc/libc_hello.c)
 fastix_libc_program(libc_basic tests/libc/libc_basic.c)
-set(FASTIX_LIBC_BINS libc_hello libc_basic)
+fastix_libc_program(libc_sigwin tests/libc/libc_sigwin.c)
+set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")

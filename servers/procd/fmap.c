@@ -33,6 +33,8 @@ struct file_map {
 };
 
 static struct frame *pc_frames[FASTIX_PCACHE_MAX_FRAMES];
+/* Lowest page-cache index that may be free (all below are in use): ids are handed out lowest
+ * first, so vfsd's page tables for its page-cache window stay bounded by its peak use. */
 static uint32_t pc_hint;
 static struct slab_cache fmap_cache;
 static struct hashtab fmap_tab;
@@ -124,7 +126,7 @@ static void srv_pcache_alloc(struct proc *vfsd, unsigned *nret)
         uint32_t idx = (pc_hint + i) % FASTIX_PCACHE_MAX_FRAMES;
         if (pc_frames[idx] == NULL) {
             pc_id = idx + 1u;
-            pc_hint = (idx + 1u) % FASTIX_PCACHE_MAX_FRAMES;
+            pc_hint = idx + 1u;
             break;
         }
     }
@@ -172,6 +174,9 @@ static int64_t srv_pcache_free(struct proc *vfsd, uint32_t pc_id, uint64_t vnode
     }
     vms_unmap_special_page(vfsd->vs, fastix_vfsd_pcache_addr(pc_id));
     pc_frames[pc_id - 1u] = NULL;
+    if (pc_id - 1u < pc_hint) {
+        pc_hint = pc_id - 1u;
+    }
     frame_put(f);
     return 0;
 }

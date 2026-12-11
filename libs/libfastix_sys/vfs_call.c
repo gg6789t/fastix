@@ -2,7 +2,8 @@
  * vfs_call.c - libfastix_sys: file system calls to vfsd (docs/adr/0008-syscall-bridge.md).
  * vfsd reads and writes only the calling thread's I/O window, so each call's paths and
  * buffers are copied in and out of it, as a per-call table says. A call on an FD that
- * procd owns (pipes, eventfds) is repeated at procd with the original arguments.
+ * procd owns (pipes, eventfds) is repeated at procd with the caller's own buffers. Each use of
+ * the window is a fastix_win_enter/leave section, so no signal handler runs in the middle.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -145,15 +146,13 @@ static void copy_out(const struct marshal *ms, int64_t r)
     }
 }
 
-/* One read/write of `n` window bytes at FD `fd` (offset `off` for pread/pwrite). */
-static int64_t window_rw(uint32_t nr, uint64_t fd, uint64_t n, uint64_t off)
+/* One vfsd read/write of `n` window bytes (offset `off` for pread/pwrite). */
+static int64_t window_rw(uint32_t nr, uint64_t fd, uint64_t n, uint64_t off, int *procd_fd)
 {
     uint64_t more[FASTIX_CALL_MORE];
     uint64_t a[4] = { fd, (uint64_t)(uintptr_t)fastix_iowin(), n, off };
     int64_t r = fastix_vfs(nr, 4, a, more);
-    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
-        r = fastix_call(nr, 3, a, NULL); /* procd reads and writes the window directly */
-    }
+    *procd_fd = r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD;
     return r;
 }
 
@@ -196,9 +195,48 @@ static int64_t iov_total(const struct iov *iov, uint64_t cnt, uint64_t *total)
 }
 
 /*
+ * readv/writev on an FD procd owns (pipes, eventfds; plain read/write only, no offset). Up to
+ * PIPE_BUF bytes go through a stack buffer as one call, so a small writev stays atomic; a
+ * larger write goes one iovec at a time, a larger read fills the first non-empty iovec.
+ */
+static int64_t procd_vec_rw(uint32_t nr, uint64_t fd, const struct iov *iov, uint64_t cnt,
+                            uint64_t total)
+{
+    uint8_t small[FASTIX_PIPE_BUF];
+    int is_write = nr == FASTIX_SYS_write;
+    if (total <= sizeof(small)) {
+        if (is_write) {
+            iov_copy(iov, cnt, 0, small, total, 1);
+        }
+        uint64_t b[3] = { fd, (uint64_t)(uintptr_t)small, total };
+        int64_t r = fastix_call(nr, 3, b, NULL);
+        if (!is_write && r > 0) {
+            iov_copy(iov, cnt, 0, small, (uint64_t)r, 0);
+        }
+        return r;
+    }
+    int64_t done = 0;
+    for (uint64_t i = 0; i < cnt; i++) {
+        if (iov[i].len == 0) {
+            continue;
+        }
+        uint64_t b[3] = { fd, iov[i].base, iov[i].len };
+        int64_t r = fastix_call(nr, 3, b, NULL);
+        if (r <= 0) {
+            return done > 0 ? done : r;
+        }
+        done += r;
+        if (!is_write || (uint64_t)r < iov[i].len) {
+            break;
+        }
+    }
+    return done;
+}
+
+/*
  * readv/writev/preadv/pwritev. A read moves at most one window (a short count, as for a
  * pipe). A write sends the data one window at a time, gathered first, so a writev of up to
- * one window reaches a pipe as a single write (atomic up to PIPE_BUF, like Linux).
+ * one window reaches vfsd as a single write.
  */
 static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
 {
@@ -207,14 +245,19 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
     int at_off = nr == FASTIX_SYS_preadv || nr == FASTIX_SYS_pwritev;
     uint32_t base = is_write ? (at_off ? FASTIX_SYS_pwrite64 : FASTIX_SYS_write)
                              : (at_off ? FASTIX_SYS_pread64 : FASTIX_SYS_read);
-    uint64_t total, done = 0;
+    uint64_t total, n, done = 0;
+    int procd_fd = 0;
     int64_t r = iov_total(iov, a[2], &total);
-    while (r == 0 && (done < total || total == 0)) {
-        uint64_t n = total - done < FASTIX_IOWIN_STRIDE ? total - done : FASTIX_IOWIN_STRIDE;
+    if (r < 0) {
+        return r;
+    }
+    fastix_win_enter();
+    do {
+        n = total - done < FASTIX_IOWIN_STRIDE ? total - done : FASTIX_IOWIN_STRIDE;
         if (is_write) {
             iov_copy(iov, a[2], done, fastix_iowin(), n, 1);
         }
-        r = window_rw(base, a[0], n, a[3] + done);
+        r = window_rw(base, a[0], n, a[3] + done, &procd_fd);
         if (r <= 0) {
             break;
         }
@@ -222,7 +265,10 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
             iov_copy(iov, a[2], done, fastix_iowin(), (uint64_t)r, 0);
         }
         done += (uint64_t)r;
-        r = (!is_write || (uint64_t)r < n) ? 1 : 0; /* stop after a read or a short write */
+    } while (is_write && (uint64_t)r == n && done < total); /* a read or short write stops */
+    fastix_win_leave();
+    if (procd_fd && done == 0) {
+        return at_off ? -FASTIX_ESPIPE : procd_vec_rw(base, a[0], iov, a[2], total);
     }
     return r < 0 && done == 0 ? r : (int64_t)done;
 }
@@ -243,15 +289,16 @@ int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
         break;
     }
     struct marshal ms;
-    int64_t r = marshal_args(&ms, nr, a);
-    if (r < 0) {
-        return r;
-    }
     uint64_t more[FASTIX_CALL_MORE];
-    r = fastix_vfs(nr, 6, ms.m, more);
+    fastix_win_enter();
+    int64_t r = marshal_args(&ms, nr, a);
+    if (r == 0) {
+        r = fastix_vfs(nr, 6, ms.m, more);
+        copy_out(&ms, r);
+    }
+    fastix_win_leave();
     if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
         return fastix_call(nr, 6, a, NULL);
     }
-    copy_out(&ms, r);
     return r;
 }

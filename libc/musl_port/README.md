@@ -8,5 +8,5 @@ See `docs/adr/0008-syscall-bridge.md`.
   `libfastix_sys`.
 - `src/thread/aarch64/syscall_cp.s`: cancellation-point calls, same change.
 
-Still using `svc 0` until Phase 5C: `clone.s`, `__unmapself.s`, `vfork.s`, `restore.s`
-(threads, `vfork`, return from signal handlers).
+Still using `svc 0` until Phase 5C: `clone.s`, `__unmapself.s`, `vfork.s` (threads, `vfork`).
+`restore.s` is never run: `procd` returns from handlers through its own VDSO trampoline.

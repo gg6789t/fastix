@@ -13,6 +13,7 @@
 #include <libos/mem.h>
 #include <libos/slab.h>
 
+#include "frame.h"
 #include "futex.h"
 #include "heap.h"
 #include "pipe.h"
@@ -128,6 +129,8 @@ void sig_on_exec(struct proc *p, struct thread *t)
         }
     }
     t->altstack = (struct fastix_sigaltstack){ .ss_flags = FASTIX_SS_DISABLE };
+    struct fastix_tflags clear = { 0 };
+    (void)frame_write(t->ipcbuf, FASTIX_TFLAGS_OFF, (const void *)&clear, sizeof(clear), false);
 }
 
 bool sig_should_autoreap(const struct proc *parent)
@@ -517,6 +520,51 @@ static void interrupt_parked_thread(struct thread *t)
     }
 }
 
+_Static_assert(FASTIX_TFLAGS_OFF >= sizeof(seL4_IPCBuffer), "thread flags overlap seL4 IPC buffer");
+
+/* Delivery's first non-ignored signal for `t`: 0 none, 1 a user handler, 2 a default action. */
+static int first_action(const struct thread *t)
+{
+    uint64_t avail = (t->pending_mask | t->proc->pending_mask) & ~t->sigmask;
+    for (; avail != 0; avail &= avail - 1) {
+        int sig = __builtin_ctzll(avail) + 1;
+        uint64_t h = t->proc->sigact[sig].handler;
+        if (h != FASTIX_SIG_DFL) {
+            if (h != FASTIX_SIG_IGN) {
+                return 1;
+            }
+            continue;
+        }
+        enum def_action act = sig_default_action(sig);
+        bool init_immune = t->proc->pid == 1 && (sig == FASTIX_SIGKILL || sig == FASTIX_SIGTERM);
+        if (act != DEF_IGN && act != DEF_CONT && !init_immune) {
+            return 2;
+        }
+    }
+    return 0;
+}
+
+/*
+ * True if `t` is inside a libfastix_sys I/O window section (fastix/vspace.h) and delivery
+ * would only run a handler or drop ignored signals. The thread is then left alone (it may be
+ * waiting for vfsd); for a handler it is asked to call procd when the section ends.
+ */
+static bool hold_for_window(struct thread *t)
+{
+    uint32_t busy = 0;
+    uint64_t off = FASTIX_TFLAGS_OFF + offsetof(struct fastix_tflags, win_busy);
+    if (frame_read(t->ipcbuf, off, &busy, sizeof(busy)) != 0 || busy == 0) {
+        return false;
+    }
+    int act = first_action(t);
+    if (act == 1) {
+        uint32_t one = 1;
+        off = FASTIX_TFLAGS_OFF + offsetof(struct fastix_tflags, sig_deferred);
+        (void)frame_write(t->ipcbuf, off, &one, sizeof(one), false);
+    }
+    return act != 2;
+}
+
 /* Attempts immediate delivery to a target thread (if not the active syscall caller). */
 static void kick_thread(struct thread *t)
 {
@@ -535,6 +583,9 @@ static void kick_thread(struct thread *t)
     if (t->park_kind != PARK_NONE) {
         interrupt_parked_thread(t);
         return;
+    }
+    if (hold_for_window(t)) {
+        return; /* libfastix_sys calls procd when its window section ends */
     }
     seL4_UserContext regs;
     if (seL4_TCB_ReadRegisters(t->tcb.cap, 1, 0, ARCH_REGS_COUNT, &regs) != seL4_NoError) {

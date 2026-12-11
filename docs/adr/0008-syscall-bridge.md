@@ -35,18 +35,41 @@
      the original arguments; window I/O is retried with the window, which `procd` can read.
    - **Sockets** (`netd`, Phase 7) answer `-ENOSYS`; everything else goes to `procd` as is.
 
-3. **Who opens stdin, stdout and stderr** is the parent's job, as on Unix (later `init`).
+3. **No signal handler runs while the I/O window is in use** (added 2026-12-11). A handler may
+   call `write()` (POSIX allows it), which would overwrite the window under the call it
+   interrupted. Each use of the window is a section: `fastix_win_enter()` sets `win_busy` in a
+   small per-thread block at `FASTIX_TFLAGS_OFF` of the thread's IPC buffer page (unused by
+   seL4); `fastix_win_leave()` clears it. When `procd` would start a handler on a running
+   thread (`kick_thread`) and finds `win_busy`, it leaves the thread alone and sets
+   `sig_deferred`; `fastix_win_leave()` then makes a no-op `procd` call
+   (`rt_sigprocmask(SIG_BLOCK, NULL)`), and `procd` runs the handler before replying. A
+   section never calls `procd`, so a thread parked in `procd` is never inside one; calls on
+   `procd`-owned FDs leave the section first and pass the caller's own buffers (`readv`/
+   `writev` up to `PIPE_BUF` through a stack buffer, so they stay atomic). Default actions
+   (kill, stop) are not held back. This also stops a signal from cutting into a thread that
+   waits for `vfsd`: before, delivery rewrote its registers and lost the call's result.
+   Found with this: `procd` gave out page-cache ids in rotation, so `vfsd`'s page tables
+   grew run after run (bounded, about 65); it now gives the lowest free id.
+
+4. **Who opens stdin, stdout and stderr** is the parent's job, as on Unix (later `init`).
    The QEMU test puts a pipe on 1 and 2 before `execve`.
 
 ## Consequences
 
 - Tested in QEMU by `tests/vm/test_libc.c`: `libc_hello` (`printf` of a `long double`,
-  `strtod`, `malloc`) and `libc_basic` (25 checks: stdio files over several buffers, `fseek`,
+  `strtod`, `malloc`), `libc_sigwin` (a 1 ms timer handler writes 20 KB and calls `stat()`
+  while the main code moves 40 KB blocks, every byte checked; then 30 one-shot signals must
+  run as soon as the file call they arrived in ends) and `libc_basic` (26 checks: stdio files over several buffers, `fseek`,
   `stat`, `mkdir`, `rename`, `readdir`, `chdir`/`getcwd`, `access`, `unlink`, `rmdir`,
-  `ENOENT`, 4 MB and small `malloc`s, `realloc`, `pipe` + `writev`/`readv` + EOF, ids,
+  `ENOENT`, 4 MB and small `malloc`s, `realloc`, `pipe` + `writev`/`readv` (small and over `PIPE_BUF`) + EOF, ids,
   clocks). Each runs twice; the second run must leave no objects in `procd` or `vfsd`.
 - Not yet (Known Issues): bad pointers in file calls crash the program (`SIGSEGV`) instead of
-  `EFAULT`, because the copy happens in the program; `ioctl` is `-ENOSYS`, so `isatty` is
-  false and stdout is fully buffered (5D); threads, `vfork`, `posix_spawn` and returning from
-  a signal handler still reach musl's `svc 0` code (5C); a cancel arrives only when a blocking
-  call returns (5C); CPU-time clocks (`clock()`) are `-EINVAL`.
+  `EFAULT`, because the copy happens in the program; a `SIGSEGV`/`SIGBUS` handler for such a
+  fault runs inside the window section, so its own file calls spoil that one call, and if it
+  `longjmp`s out, handlers stay held until the thread's next file call; a signal for a thread
+  waiting in `vfsd` waits for `vfsd`'s answer (no `vfsd` call waits long today; Phase 6
+  terminal reads must be interruptible); `ioctl` is `-ENOSYS`, so `isatty` is false and stdout
+  is fully buffered (5D); threads, `vfork` and `posix_spawn` still reach musl's `svc 0` code
+  (5C); a cancel arrives only when a blocking call returns (5C); CPU-time clocks (`clock()`)
+  are `-EINVAL`. Returning from a handler works: `procd` ignores musl's `sa_restorer` and uses
+  its own VDSO trampoline.

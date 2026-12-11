@@ -102,5 +102,7 @@ void run_libc_tests(void)
     t_program("musl_hello_printf_long_double_zero_leak", "/bin/libc_hello",
               "hello from musl: /bin/libc_hello argc=1 third=0.333333 back=1\n");
     t_program("musl_basic_files_dirs_malloc_pipes_clock_zero_leak", "/bin/libc_basic",
-              "libc_basic: 25 checks, 0 failed\n");
+              "libc_basic: 26 checks, 0 failed\n");
+    t_program("musl_signal_handler_file_calls_never_clobber_window_zero_leak", "/bin/libc_sigwin",
+              "libc_sigwin: ok\n");
 }

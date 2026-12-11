@@ -7,6 +7,10 @@
 
 #include <fastix/config.h>
 
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+#endif
+
 /* Addresses below this are never mapped, so NULL+offset faults. */
 #define FASTIX_NULL_GUARD_END 0x0000000000100000ULL /* 1 MB */
 
@@ -33,6 +37,23 @@
 /* Per-thread seL4 IPC buffer: one page each, indexed by tid slot. */
 #define FASTIX_IPCBUF_BASE   0x0000007FF1000000ULL
 #define FASTIX_IPCBUF_STRIDE FASTIX_PAGE_SIZE
+
+/*
+ * Per-thread flags in the unused tail of each IPC buffer page (docs/adr/0008-syscall-bridge.md).
+ * win_busy: libfastix_sys is using this thread's I/O window, so procd does not start a signal
+ * handler on the thread (the handler's own file calls would overwrite the window); it sets
+ * sig_deferred instead, and the library calls procd once the window is free again.
+ */
+#define FASTIX_TFLAGS_OFF 0xC00ULL
+
+#ifndef __ASSEMBLER__
+struct fastix_tflags {
+    volatile uint32_t win_busy;
+    volatile uint32_t sig_deferred;
+};
+_Static_assert(FASTIX_TFLAGS_OFF + sizeof(struct fastix_tflags) <= FASTIX_IPCBUF_STRIDE,
+               "thread flags do not fit in the IPC buffer page");
+#endif
 
 /* Per-thread shared I/O window, indexed by tid slot (all windows: one region). */
 #define FASTIX_IOWIN_BASE   0x0000007FF2000000ULL

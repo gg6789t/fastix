@@ -118,6 +118,29 @@ static void test_pipe_writev(void)
     check(close(p[1]) == 0 && read(p[0], buf, 1) == 0 && close(p[0]) == 0, "EOF + close");
 }
 
+/* Over PIPE_BUF bytes: writev goes one iovec at a time, readv fills its first iovecs. */
+static void test_pipe_big_vec(void)
+{
+    static char out[10000], in[10000];
+    for (size_t i = 0; i < sizeof(out); i++) {
+        out[i] = (char)(i * 13u + (i >> 8));
+    }
+    int p[2];
+    int ok = pipe(p) == 0;
+    struct iovec w[3] = { { out, 3000 }, { out, 0 }, { out + 3000, 7000 } };
+    ok = ok && writev(p[1], w, 3) == (ssize_t)sizeof(out);
+    size_t got = 0;
+    while (ok && got < sizeof(in)) {
+        size_t rest = sizeof(in) - got, half = rest / 2;
+        struct iovec r[2] = { { in + got, half }, { in + got + half, rest - half } };
+        ssize_t n = readv(p[0], r, 2);
+        ok = n > 0;
+        got += ok ? (size_t)n : 0;
+    }
+    ok = ok && memcmp(in, out, sizeof(in)) == 0;
+    check(ok && close(p[0]) == 0 && close(p[1]) == 0, "writev/readv over PIPE_BUF on a pipe");
+}
+
 static void test_ids_time(void)
 {
     check(getpid() > 1 && getppid() >= 1 && getuid() == geteuid(), "ids");
@@ -134,6 +157,7 @@ int main(void)
     test_stat_dirs();
     test_malloc();
     test_pipe_writev();
+    test_pipe_big_vec();
     test_ids_time();
     printf("libc_basic: %d checks, %d failed\n", checks, failures);
     return failures;
