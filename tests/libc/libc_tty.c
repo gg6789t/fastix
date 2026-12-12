@@ -98,6 +98,18 @@ static void t_console(void)
           "fstat matches stat /dev/console");
     check(lseek(cfd, 0, SEEK_CUR) == -1 && errno == ESPIPE, "lseek console ESPIPE");
     close(cfd);
+    int vt = open("/dev/tty1", O_RDWR | O_NOCTTY);
+    check(vt >= 0 && isatty(vt) && stat("/dev/tty1", &st1) == 0 && fstat(vt, &st2) == 0 &&
+              st1.st_ino == st2.st_ino && st1.st_rdev == st2.st_rdev,
+          "tty1 is an alias of console");
+    if (vt >= 0) {
+        close(vt);
+    }
+    vt = open("/dev/tty2", O_RDWR | O_NOCTTY);
+    check(vt == -1 && errno == ENODEV, "serial-only boot has no second console");
+    if (vt >= 0) {
+        close(vt);
+    }
 }
 
 static void t_pts_lifecycle(void)

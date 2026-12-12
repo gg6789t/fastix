@@ -15,58 +15,12 @@
 #include <sel4/sel4.h>
 
 #include "devfs.h"
+#include "devfs_nodes.h"
 #include "pcache.h"
 #include "vfsd.h"
 
 #define SECTOR_SIZE    FASTIX_BLK_SECTOR_SIZE
 #define SECTS_PER_PAGE (FASTIX_PAGE_SIZE / SECTOR_SIZE)
-
-enum dev_kind {
-    DEV_ROOT = 0,
-    DEV_NULL,
-    DEV_ZERO,
-    DEV_FULL,
-    DEV_RANDOM,
-    DEV_URANDOM,
-    DEV_CONSOLE,
-    DEV_TTY,
-    DEV_PTMX,
-    DEV_VDA,
-    DEV_PTS,
-    DEV_SHM,
-    DEV_COUNT,
-    DEV_PTS_SLAVE
-};
-
-struct dev_spec {
-    const char *name;
-    size_t name_len;
-    uint32_t mode;
-    uint32_t maj, min;
-    uint8_t dtype;
-};
-
-/* clang-format off */ /* hand-aligned table */
-static const struct dev_spec dev_specs[DEV_COUNT] = {
-    [DEV_ROOT]    = { "",        0, FASTIX_S_IFDIR | 0755u,   0, 0, FASTIX_DT_DIR },
-    [DEV_NULL]    = { "null",    4, FASTIX_S_IFCHR | 0666u,   1, 3, FASTIX_DT_CHR },
-    [DEV_ZERO]    = { "zero",    4, FASTIX_S_IFCHR | 0666u,   1, 5, FASTIX_DT_CHR },
-    [DEV_FULL]    = { "full",    4, FASTIX_S_IFCHR | 0666u,   1, 7, FASTIX_DT_CHR },
-    [DEV_RANDOM]  = { "random",  6, FASTIX_S_IFCHR | 0666u,   1, 8, FASTIX_DT_CHR },
-    [DEV_URANDOM] = { "urandom", 7, FASTIX_S_IFCHR | 0666u,   1, 9, FASTIX_DT_CHR },
-    [DEV_CONSOLE] = { "console", 7, FASTIX_S_IFCHR | 0620u,   5, 1, FASTIX_DT_CHR },
-    [DEV_TTY]     = { "tty",     3, FASTIX_S_IFCHR | 0666u,   5, 0, FASTIX_DT_CHR },
-    [DEV_PTMX]    = { "ptmx",    4, FASTIX_S_IFCHR | 0666u,   5, 2, FASTIX_DT_CHR },
-    [DEV_VDA]     = { "vda",     3, FASTIX_S_IFBLK | 0660u, 254, 0, FASTIX_DT_BLK },
-    [DEV_PTS]     = { "pts",     3, FASTIX_S_IFDIR | 0755u,   0, 0, FASTIX_DT_DIR },
-    [DEV_SHM]     = { "shm",     3, FASTIX_S_IFDIR | 01777u,  0, 0, FASTIX_DT_DIR },
-};
-
-static const char *const pts_names[FASTIX_MAX_PTYS] = {
-    "0",  "1",  "2",  "3",  "4",  "5",  "6",  "7",  "8",  "9",  "10", "11", "12", "13", "14", "15",
-    "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
-};
-/* clang-format on */
 
 struct dev_node {
     struct vnode v;
@@ -269,6 +223,9 @@ uint32_t devfs_tty_token(const struct vnode *v)
     if (dn->kind == DEV_CONSOLE) {
         return FASTIX_TTYDEV_CONSOLE;
     }
+    if (dn->kind >= DEV_TTY2 && dn->kind <= DEV_TTY6) {
+        return FASTIX_TTYDEV_VT_BASE + dn->kind - DEV_TTY1;
+    }
     if (dn->kind == DEV_TTY) {
         return FASTIX_TTYDEV_CTTY;
     }
@@ -288,6 +245,8 @@ void devfs_stat_tty_obj(uint32_t tty_obj, struct fastix_stat *st)
     if (primary_devfs != NULL) {
         if (slot == FASTIX_TTY_SLOT_CONSOLE) {
             v = &primary_devfs->nodes[DEV_CONSOLE].v;
+        } else if (slot >= FASTIX_TTY_SLOT_TTY2 && slot < FASTIX_TTY_SLOT_END) {
+            v = &primary_devfs->nodes[DEV_TTY2 + slot - FASTIX_TTY_SLOT_TTY2].v;
         } else if (slot >= 2u && (slot & 1u) == 0u) {
             v = &primary_devfs->nodes[DEV_PTMX].v;
         } else if (slot >= 3u && (slot & 1u) == 1u) {
@@ -482,6 +441,12 @@ static int parse_pts_idx(const char *name, size_t len)
     return v < FASTIX_MAX_PTYS ? (int)v : -1;
 }
 
+/* tty1 is a second name for the serial console, with the same inode and device ID. */
+static struct vnode *device_entry(struct devfs_inst *fs, size_t index)
+{
+    return &fs->nodes[index == DEV_TTY1 ? DEV_CONSOLE : index].v;
+}
+
 static int d_lookup(struct vnode *dir, const char *name, size_t len, struct vnode **out)
 {
     struct dev_node *dn = D(dir);
@@ -501,7 +466,7 @@ static int d_lookup(struct vnode *dir, const char *name, size_t len, struct vnod
     }
     for (unsigned i = 1; i < DEV_COUNT; i++) {
         if (dev_specs[i].name_len == len && memcmp(dev_specs[i].name, name, len) == 0) {
-            struct vnode *v = &dn->fs->nodes[i].v;
+            struct vnode *v = device_entry(dn->fs, i);
             v->mnt = dir->mnt;
             if (i == DEV_VDA) {
                 (void)blk_refresh_size(v);
@@ -677,7 +642,7 @@ static int d_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out)
         return 0;
     }
     *out = (struct dir_entry){
-        .ino = dn->fs->nodes[idx].v.ino,
+        .ino = device_entry(dn->fs, idx)->ino,
         .cookie = cookie + 1u,
         .type = dev_specs[idx].dtype,
         .name = dev_specs[idx].name,
@@ -781,6 +746,7 @@ int devfs_new(const struct cred *cr, struct vnode **root)
         n->v.ctime = now;
         n->v.ops = &devfs_ops;
     }
+    fs->nodes[DEV_CONSOLE].v.nlink = 2;
     if (primary_devfs == NULL) {
         primary_devfs = fs;
         init_pts_nodes(fs, cr, &now);

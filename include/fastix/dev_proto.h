@@ -8,13 +8,16 @@
 #include <fastix/config.h>
 
 /* Driver kinds managed by devd. */
-#define FASTIX_DRV_UART  0
-#define FASTIX_DRV_RTC   1
-#define FASTIX_DRV_RNG   2
-#define FASTIX_DRV_BLK   3
-#define FASTIX_DRV_FAULT 4
-#define FASTIX_DRV_NET   5
-#define FASTIX_DRV_COUNT 6
+#define FASTIX_DRV_UART       0
+#define FASTIX_DRV_RTC        1
+#define FASTIX_DRV_RNG        2
+#define FASTIX_DRV_BLK        3
+#define FASTIX_DRV_FAULT      4
+#define FASTIX_DRV_NET        5
+#define FASTIX_DRV_BASE_COUNT 6
+#define FASTIX_DRV_GPU        FASTIX_DRV_BASE_COUNT
+#define FASTIX_DRV_KBD        7
+#define FASTIX_DRV_COUNT      8
 
 /*
  * devd fixed CSpace slots (single-level 12-bit CNode, guard = 52).
@@ -67,7 +70,7 @@
 #define DRV_CAP_SELF_CNODE  9  /* populated ONLY for drivers that receive cap transfers */
 #define DRV_CAP_XFER_FRAME  10 /* receive slot for per-IO direct DMA frame cap */
 #define DRV_CAP_CLIENT_NTFN 11 /* moved client async wake notification cap (virtio_net) */
-#define DRV_CAP_DMA_FRAME_2 12 /* extra DMA pages for multi-queue drivers (virtio_net) */
+#define DRV_CAP_DMA_FRAME_2 12 /* extra DMA pages for network and display */
 #define DRV_CAP_DMA_FRAME_3 13
 #define DRV_MAX_DMA         4
 
@@ -85,7 +88,7 @@
 #define FASTIX_SRV_SET_REALTIME_NS 0xE00 /* MR0 = epoch_ns -> updates VDSO realtime offset */
 #define FASTIX_SRV_REGISTER_DRV    0xE01 /* MR0 = drv_kind, extraCap0 = driver service_ep */
 #define FASTIX_SRV_GET_DRV_EP \
-    0xE02 /* vfsd only: MR0 = drv_kind -> installs in FASTIX_CAP_DRV_FIRST + kind */
+    0xE02 /* server: MR0 = drv_kind -> installs in fastix_cap_drv_slot(kind) */
 
 /* procd server-id values stored in badge pid field for FASTIX_BADGE_SERVER. */
 #define FASTIX_SRVID_DEVD 1
@@ -100,6 +103,11 @@
     0x101 /* MR0=drv_kind -> MR1=running, MR2=restarts, MR3=mmio_paddr, MR4=irq */
 
 /* uart_pl011 driver IPC labels. */
+#define GPU_OP_SHOW     0x260 /* MR0=VT index */
+#define GPU_OP_WRITE    0x261 /* MR0=VT index, MR1=byte count, MR2..=bytes */
+#define KBD_OP_READ     0x270 /* -> MR0=event count (0 or 1), MR1=code, MR2=value */
+#define KBD_OP_SET_NTFN 0x271 /* extraCap0=ttyd wake notification */
+
 #define UART_OP_WRITE    0x200 /* MR0=len(<=48), MR1..MR6=bytes -> MR0=written */
 #define UART_OP_READ     0x201 /* MR0=max_len(<=48) -> MR0=nread, MR1..MR6=bytes */
 #define UART_OP_INFO     0x202 /* -> MR1=mmio_paddr, MR2=irq, MR3=tx_bytes, MR4=rx_irqs */

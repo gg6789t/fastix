@@ -1,7 +1,7 @@
 # Fastix Progress
 
 ## Current Phase
-**Phase 7 in progress.** Fastix boots to a shell. The VirtIO network driver, local Unix sockets and shared event handling are in place. Internet sockets and multi-user boot are still ahead.
+**Phase 7 in progress.** Fastix boots with serial access or a native QEMU text console. The VirtIO network driver, local Unix sockets and shared event handling are in place. Internet sockets and multi-user boot are still ahead.
 
 ## Phase 7 Checklist
 - [ ] QEMU DHCP, DNS, ping, HTTP download, TCP echo and throughput, IPv6 loopback. The ARP test exercises the driver only.
@@ -33,6 +33,7 @@
 - [x] 4F `ext2`: read/write `ext2` on `virtio_blk` (`servers/vfsd/ext2_*.c`, `docs/adr/0006-ext2.md`): 1/2/4 KB blocks, direct to triple-indirect blocks, sparse files, fast/slow symlinks, hard links, directory `rename`, bitmaps, clean-unmount flag; file data in each file's page-cache pages with direct DMA, metadata through the `/dev/vda` cache with per-sector dirty tracking; `page_mkwrite` and `sync_fs` vnode ops; unlinked-but-open files freed on last close. Host tools: `tools/ext2img.py` (deterministic images + consistency checker). Verified across two QEMU boots per block size, checked on the host after each boot.
 
 ## Done Log
+- 2026-12-12 — Native QEMU console. Added VirtIO GPU and keyboard drivers, six switchable TTYs and serial access on TTY1. The initial display test passed all six screens, restart, Ctrl-C and scrolling at 15.21 MiB. The expanded test fails at terminal name lookup. Launch with `tools/build_shell.sh` then `tools/run_console.py` and switch with Ctrl+Alt+F1 through F6.
 - 2026-12-12: Added `/usr/local/{bin,sbin,include,lib}` and login PATH entries. The build now relinks static commands after Fastix library changes. `python3 tests/run_shell_tests.py --only interactive` passed on the new image and rejected the old layout and stale commands.
 - 2026-12-12: Phase 7A–7C verification ([ADR 0015](docs/adr/0015-netd.md)). Separated worker arrival and release notifications, bounded the signal test log without skipping records, and checked both directions of every socket pair. `tools/check.sh` passed 17 host and 100 QEMU tests including VirtIO ARP. Six planted faults caught. Eight simultaneous main boots also passed without a concurrent build.
 - 2026-12-12: **Phase 6 complete (`ttyd`, `/sbin/init`, `dash`/`toybox`/`onetrue-awk`, `pjdfstest`)**: added Rank 40 `servers/ttyd/` (17.0 KB <= 32 KB; full `<termios.h>`, PTYs `/dev/ptmx` + `/dev/pts/0..31`, job control, `VMIN`/`VTIME`, interruptible reads, `docs/adr/0013-ttyd.md`), `procd/ttylink.c`, `reboot`/`sysinfo`/`getgroups`/`setgroups` (`FASTIX_NGROUPS_MAX=32` synced to `procinfo` & `vfsd`), `vfsd` `mknodat` (`tmpfs` + `ext2` incl. `rdev`) and non-root `S_ISUID`/`S_ISGID` clearing on write/truncate, `socket()` `-EAFNOSUPPORT` for musl nscd fallback, `vfork` `procinfo` sync, PID 1 `userland/init/init.c`, `/etc/*`, pinned permissive `dash 0.5.12` + `toybox 0.8.11` (117 cmds) + `onetrue-awk 20250116` (`docs/adr/0014-init-and-userland.md`), `rootfs/mkrootfs.py`, `tools/build_shell.sh`, and `tests/run_shell_tests.py`. Verified: `tools/check.sh` ALL CHECKS PASSED (15/15 host incl. 200-seed `test_ldisc`, 73 main + 24 ext2 QEMU tests, 0 leaks); shell cold boot 0.225 s (TCG) / 12.68 MiB RAM; interactive PTY/job-control PASS; differential `dash`/`toybox`/`awk` byte-for-byte match; upstream `onetrue-awk` `REGRESS` 223/223 exact match; upstream `toybox` 34/34 suites (496 checks, 0 fail); upstream `pjdfstest` 104/104 on `tmpfs` & 104/104 on `ext2`; 4 planted bugs caught.
@@ -70,6 +71,7 @@
 3. Finish Phase 7 multi-user boot, login tools and shutdown.
 
 ## Known Issues & Open Questions
+- Console checkpoint. `python3 tests/run_console_tests.py` fails when `tty` reports "not a tty" on TTY2. Also seen on the console despite correct `readlink /proc/self/fd/0` and `stty size`. Check PID 1 mounting /dev again after vfsd mounts it. US keyboard, ASCII and a subset of ANSI controls only. `tools/check.sh` passed 18 host and 100 QEMU tests before the final alias, startup and test edits. The final tree needs a fresh run.
 - The Phase 7 shell filesystem run under load hit its 600 s limit after 104/104 tmpfs and 99/104 ext2 passes. The remaining five `utimensat` scripts passed on both filesystems in a separate boot.
 - Under concurrent builds and multiple QEMU instances, the signal test can exceed its 50 ms deadline and a main boot can exceed 60 seconds. With four QEMUs at once alongside shell builds, 15/20 full suites passed. Five missed the signal deadline and two of those timed out before the poll result. All 20 thread tests passed with no memory-count differences. The same five suites passed on serial retry (100/100 each).
 - Phase 7 ([ADR 0015](docs/adr/0015-netd.md)) supports local sockets only. Receive packets still use a copy. Epoll nesting is limited to one level. Poll callers retry when the 32 waiting slots fill.

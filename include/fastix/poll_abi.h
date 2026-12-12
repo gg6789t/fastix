@@ -47,7 +47,7 @@
 
 /* Shared 4 KB page written by ttyd (RW) and read by netd (RO) for zero-IPC TTY readiness. */
 #define FASTIX_TTY_READY_VADDR 0x0000100000000000ULL
-#define FASTIX_TTY_READY_SLOTS 128u /* covers console + 32 PTY masters + 32 PTY slaves */
+#define FASTIX_TTY_READY_SLOTS 128u /* covers VTs and both ends of each PTY */
 
 /* netd -> procd downward calls (Rank 40 -> Rank 10, FASTIX_SRVID_NETD). */
 #define FASTIX_SRV_NET_POLL_PROCD  0xE33 /* MR0 pid, MR1..MR4 objs -> MR0..MR3 ready words */

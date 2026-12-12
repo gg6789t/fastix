@@ -69,6 +69,12 @@ static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uin
     } else if (dev_id == VIRTIO_DEV_NET && !drivers[FASTIX_DRV_NET].spec.present) {
         kind = FASTIX_DRV_NET;
         dma_cnt = DRV_MAX_DMA;
+    } else if (dev_id == VIRTIO_DEV_GPU && !drivers[FASTIX_DRV_GPU].spec.present) {
+        kind = FASTIX_DRV_GPU;
+        dma_cnt = DRV_MAX_DMA;
+    } else if (dev_id == VIRTIO_DEV_INPUT && !drivers[FASTIX_DRV_KBD].spec.present) {
+        kind = FASTIX_DRV_KBD;
+        dma_cnt = 1;
     }
     if (kind < FASTIX_DRV_COUNT) {
         drivers[kind].spec = (struct drv_spec){
@@ -77,8 +83,9 @@ static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uin
             .has_mmio = true,
             .has_irq = true,
             .irq_edge = irq.edge,
-            .bind_irq_ntfn = (kind == FASTIX_DRV_NET),
-            .allow_cap_xfer = (kind == FASTIX_DRV_BLK || kind == FASTIX_DRV_NET),
+            .bind_irq_ntfn = (kind == FASTIX_DRV_NET || kind == FASTIX_DRV_KBD),
+            .allow_cap_xfer =
+                (kind == FASTIX_DRV_BLK || kind == FASTIX_DRV_NET || kind == FASTIX_DRV_KBD),
             .mmio_paddr = base,
             .mmio_offset = off,
             .mmio_size = size,
@@ -89,7 +96,7 @@ static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uin
 }
 
 /* Walks all virtio,mmio DTB nodes, probes Magic/Version/DeviceID, and records
- * the first VirtIO-RNG (id 4) and VirtIO-BLK (id 2) devices found. */
+ * the first supported device of each kind. */
 static void probe_virtio(const struct dtb_view *v)
 {
     struct dtb_node n;

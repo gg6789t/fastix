@@ -53,3 +53,5 @@ target_compile_definitions(test_dtb PRIVATE
 host_test(test_ldisc "${ROOT}/servers/ttyd/ldisc.c")
 host_test(test_unix "${ROOT}/servers/netd/unix.c" "${ROOT}/servers/netd/unix_io.c")
 host_test(test_epoll "${ROOT}/servers/netd/epoll.c")
+host_test(test_console "${ROOT}/servers/ttyd/keyboard.c"
+          "${ROOT}/drivers/virtio_gpu/screen.c" "${ROOT}/drivers/virtio_gpu/font.c")

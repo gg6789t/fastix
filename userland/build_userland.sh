@@ -42,7 +42,7 @@ needs_relink() {
 "$cc" -std=c17 -Oz -Wall -Wextra -Werror -Wpedantic -Wshadow -Wformat=2 -Wundef \
     -Wstrict-prototypes -Wmissing-prototypes -Wcast-qual -fno-common -fno-strict-aliasing \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--icf=all -Wl,-z,noseparate-code \
-    -o "$out/init" "$root/userland/init/init.c"
+    -I"$root/include" -o "$out/init" "$root/userland/init/init.c"
 "$objcopy" --strip-all "$out/init" "$out/init.stripped"
 
 # 2. dash 0.5.12 (/bin/sh) - Fastix + host reference

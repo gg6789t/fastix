@@ -749,6 +749,9 @@ static int p_readlink(struct vnode *v, char *buf, size_t cap, size_t *len)
             uint32_t s = fastix_tty_obj_slot(o->obj);
             if (s == FASTIX_TTY_SLOT_CONSOLE) {
                 sb_str(&b, "/dev/console");
+            } else if (s >= FASTIX_TTY_SLOT_TTY2 && s < FASTIX_TTY_SLOT_END) {
+                sb_str(&b, "/dev/tty");
+                sb_u64(&b, 2u + s - FASTIX_TTY_SLOT_TTY2);
             } else if (s >= 3u && (s & 1u) == 1u) {
                 sb_str(&b, "/dev/pts/");
                 sb_u64(&b, (s - 3u) / 2u);

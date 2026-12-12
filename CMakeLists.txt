@@ -109,7 +109,10 @@ fastix_driver(virtio_blk drivers/virtio_blk/main.c)
 fastix_driver(fault_test drivers/fault_test/main.c)
 fastix_driver(virtio_net drivers/virtio_net/main.c)
 
-set(FASTIX_DRIVERS uart_pl011 rtc_pl031 virtio_rng virtio_blk fault_test virtio_net)
+fastix_driver(virtio_gpu drivers/virtio_gpu/main.c drivers/virtio_gpu/screen.c drivers/virtio_gpu/font.c)
+fastix_driver(virtio_keyboard drivers/virtio_keyboard/main.c)
+set(FASTIX_DRIVERS uart_pl011 rtc_pl031 virtio_rng virtio_blk fault_test virtio_net
+    virtio_gpu virtio_keyboard)
 set(driver_stripped_files "")
 foreach(drv IN LISTS FASTIX_DRIVERS)
     add_custom_command(
@@ -270,6 +273,7 @@ set_target_properties(vfsd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_
 # --- ttyd: terminal & PTY server, run by procd at Rank 40 (docs/adr/0013-ttyd.md) ---
 add_executable(ttyd
     servers/ttyd/start.S
+    servers/ttyd/keyboard.c
     servers/ttyd/ldisc.c
     servers/ttyd/main.c
     servers/ttyd/tty.c)

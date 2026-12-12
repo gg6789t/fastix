@@ -5,6 +5,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fastix/console.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -71,26 +72,30 @@ static void mount_base_fs(void)
     (void)mkdir("/root", 0700);
 }
 
-static pid_t spawn_shell(char *const argv[], bool interactive)
+static pid_t spawn_shell(char *const argv[], const char *tty)
 {
     pid_t pid = _Fork();
     if (pid != 0) {
         return pid;
     }
-    if (interactive) {
-        (void)setsid();
-        int cfd = open("/dev/console", O_RDWR);
-        if (cfd >= 0) {
-            (void)ioctl(cfd, TIOCSCTTY, 1);
-            if (cfd != 0) {
-                (void)dup2(cfd, 0);
-            }
-            (void)dup2(cfd, 1);
-            (void)dup2(cfd, 2);
-            if (cfd > 2) {
-                (void)close(cfd);
+    if (tty != NULL) {
+        if (setsid() < 0) {
+            _exit(126);
+        }
+        int cfd = open(tty, O_RDWR);
+        if (cfd < 0 || ioctl(cfd, TIOCSCTTY, 1) < 0) {
+            _exit(126);
+        }
+        for (int i = 0; i < 3; i++) {
+            if (cfd != i && dup2(cfd, i) < 0) {
+                _exit(126);
             }
         }
+        if (cfd > 2) {
+            (void)close(cfd);
+        }
+        say(tty);
+        say("\n");
     }
     (void)chdir("/root");
     (void)execve("/bin/sh", argv, init_env);
@@ -105,7 +110,7 @@ static void run_rc(void)
         return;
     }
     char *const argv[] = { "/bin/sh", "/etc/rc", NULL };
-    pid_t pid = spawn_shell(argv, false);
+    pid_t pid = spawn_shell(argv, NULL);
     if (pid < 0) {
         return;
     }
@@ -152,6 +157,23 @@ static void install_signals(void)
     (void)sigaction(SIGUSR2, &sa, NULL);
 }
 
+static pid_t start_terminal(unsigned vt)
+{
+    char *const argv[] = { "-sh", NULL };
+    if (vt == 0) {
+        return spawn_shell(argv, "/dev/console");
+    }
+    _Static_assert(FASTIX_VT_COUNT <= 9, "single-digit terminal names");
+    char path[] = "/dev/tty1";
+    path[sizeof(path) - 2] = (char)('1' + vt);
+    int fd = open(path, O_RDWR | O_NOCTTY);
+    if (fd < 0) {
+        return -1;
+    }
+    (void)close(fd);
+    return spawn_shell(argv, path);
+}
+
 int main(void)
 {
     open_console();
@@ -159,8 +181,10 @@ int main(void)
     install_signals();
     run_rc();
 
-    char *const sh_argv[] = { "-sh", NULL };
-    pid_t shell_pid = spawn_shell(sh_argv, true);
+    pid_t shells[FASTIX_VT_COUNT];
+    for (unsigned vt = 0; vt < FASTIX_VT_COUNT; vt++) {
+        shells[vt] = start_terminal(vt);
+    }
     for (;;) {
         if (shutdown_sig != 0) {
             do_shutdown(shutdown_sig);
@@ -172,12 +196,15 @@ int main(void)
                 continue;
             }
             if (errno == ECHILD && shutdown_sig == 0) {
-                shell_pid = spawn_shell(sh_argv, true);
+                shells[0] = start_terminal(0);
             }
             continue;
         }
-        if (dead == shell_pid && shutdown_sig == 0) {
-            shell_pid = spawn_shell(sh_argv, true);
+        for (unsigned vt = 0; vt < FASTIX_VT_COUNT && !shutdown_sig; vt++) {
+            if (dead == shells[vt]) {
+                shells[vt] = start_terminal(vt);
+                break;
+            }
         }
     }
 }

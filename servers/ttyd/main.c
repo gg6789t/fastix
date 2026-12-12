@@ -18,6 +18,7 @@
 #include <libos/mem.h>
 #include <sel4/sel4.h>
 
+#include "keyboard.h"
 #include "tty.h"
 
 #define VTIME_UNIT_NS 100000000ULL
@@ -38,7 +39,9 @@ static seL4_CPtr free_replies[FASTIX_TTYD_MAX_WAITERS];
 static uint32_t n_free_replies;
 static seL4_CPtr cur_reply;
 static uint64_t armed_timer_ns;
-static bool have_uart;
+static bool have_uart, have_gpu, have_keyboard;
+static unsigned visible;
+static struct keyboard keyboard_state;
 
 /* ---- client shared-memory views (same layout as vfsd) ---- */
 
@@ -121,62 +124,110 @@ bool ttyd_pgid_in_sid(uint32_t pgid, uint32_t sid)
     return procd_call(FASTIX_SRV_TTY_PGID_IN_SID, 2, mr) > 0;
 }
 
-static seL4_CPtr uart_ep(void)
+static seL4_CPtr driver_ep(unsigned kind)
 {
-    return (seL4_CPtr)fastix_cptr_l1(FASTIX_CAP_DRV_FIRST + FASTIX_DRV_UART);
+    return fastix_cptr_l1(fastix_cap_drv_slot(kind));
 }
 
-static void uart_setup(void)
+static bool setup_input(uint64_t kind, unsigned op)
 {
-    if (have_uart) {
-        return;
+    if (procd_call(FASTIX_SRV_GET_DRV_EP, 1, &kind) != 0) {
+        return false;
     }
-    uint64_t arg = FASTIX_DRV_UART;
-    if (procd_call(FASTIX_SRV_GET_DRV_EP, 1, &arg) != 0) {
-        return;
-    }
-    have_uart = true;
     seL4_SetCap(0, fastix_cptr_l1(FASTIX_CAP_MAIN_NTFN));
-    (void)seL4_Call(uart_ep(), seL4_MessageInfo_new(UART_OP_SET_NTFN, 0, 1, 0));
+    (void)seL4_Call(driver_ep((unsigned)kind), seL4_MessageInfo_new(op, 0, 1, 0));
+    return seL4_GetMR(0) == 0;
 }
 
-void ttyd_uart_write(const uint8_t *buf, size_t len)
+static bool show_vt(unsigned vt)
 {
-    uart_setup();
-    if (!have_uart) {
-        return;
+    seL4_SetMR(0, vt);
+    (void)seL4_Call(driver_ep(FASTIX_DRV_GPU), seL4_MessageInfo_new(GPU_OP_SHOW, 0, 0, 1));
+    if (seL4_GetMR(0) != 0) {
+        return false;
     }
-    size_t done = 0;
-    while (done < len) {
-        size_t chunk = len - done;
-        if (chunk > FASTIX_IPC_INLINE_DATA_MAX) {
-            chunk = FASTIX_IPC_INLINE_DATA_MAX;
-        }
-        uint64_t words[6] = { 0 };
-        memcpy(words, buf + done, chunk);
-        size_t nw = (chunk + 7u) / 8u;
-        seL4_SetMR(0, chunk);
-        for (size_t i = 0; i < nw; i++) {
-            seL4_SetMR((int)(1u + i), words[i]);
-        }
-        (void)seL4_Call(uart_ep(), seL4_MessageInfo_new(UART_OP_WRITE, 0, 0, (seL4_Word)(1u + nw)));
-        int64_t rc = (int64_t)seL4_GetMR(0);
-        if (rc <= 0) {
+    visible = vt;
+    return true;
+}
+
+static void console_setup(void)
+{
+    have_uart = setup_input(FASTIX_DRV_UART, UART_OP_SET_NTFN);
+    uint64_t kind = FASTIX_DRV_GPU;
+    have_gpu = procd_call(FASTIX_SRV_GET_DRV_EP, 1, &kind) == 0 && show_vt(0);
+    have_keyboard = have_gpu && setup_input(FASTIX_DRV_KBD, KBD_OP_SET_NTFN);
+}
+
+static void drain_keyboard(void)
+{
+    while (have_keyboard) {
+        seL4_MessageInfo_t r =
+            seL4_Call(driver_ep(FASTIX_DRV_KBD), seL4_MessageInfo_new(KBD_OP_READ, 0, 0, 0));
+        if (seL4_MessageInfo_get_length(r) != 3 || seL4_GetMR(0) != 1) {
             return;
         }
-        done += (size_t)rc;
+        struct key_action a =
+            keyboard_event(&keyboard_state, (unsigned)seL4_GetMR(1), (unsigned)seL4_GetMR(2));
+        if (a.switch_to && visible != a.switch_to - 1) {
+            (void)show_vt(a.switch_to - 1);
+        } else if (a.len) {
+            tty_on_input(visible, a.bytes, a.len);
+        }
+    }
+}
+
+static void write_driver(unsigned kind, unsigned vt, const uint8_t *buf, size_t len)
+{
+    bool gpu = kind == FASTIX_DRV_GPU;
+    unsigned first = gpu ? 2u : 1u;
+    unsigned op = gpu ? GPU_OP_WRITE : UART_OP_WRITE;
+    while (len) {
+        size_t chunk = len > FASTIX_IPC_INLINE_DATA_MAX ? FASTIX_IPC_INLINE_DATA_MAX : len;
+        uint64_t words[FASTIX_IPC_INLINE_DATA_MAX / sizeof(uint64_t)] = { 0 };
+        memcpy(words, buf, chunk);
+        size_t nw = (chunk + sizeof(uint64_t) - 1) / sizeof(uint64_t);
+        if (gpu) {
+            seL4_SetMR(0, vt);
+        }
+        seL4_SetMR(first - 1, chunk);
+        for (size_t i = 0; i < nw; i++) {
+            seL4_SetMR((int)(first + i), words[i]);
+        }
+        (void)seL4_Call(driver_ep(kind), seL4_MessageInfo_new(op, 0, 0, first + nw));
+        int64_t rc = (int64_t)seL4_GetMR(0);
+        if ((gpu && rc != 0) || (!gpu && (rc <= 0 || (size_t)rc > chunk))) {
+            return;
+        }
+        size_t done = gpu ? chunk : (size_t)rc;
+        len -= done;
+        buf += done;
+    }
+}
+
+void ttyd_console_write(unsigned vt, const uint8_t *buf, size_t len)
+{
+    if (vt == 0) {
+        if (!have_uart) {
+            have_uart = setup_input(FASTIX_DRV_UART, UART_OP_SET_NTFN);
+        }
+        if (have_uart) {
+            write_driver(FASTIX_DRV_UART, vt, buf, len);
+        }
+    }
+    if (have_gpu) {
+        write_driver(FASTIX_DRV_GPU, vt, buf, len);
     }
 }
 
 static void uart_drain_rx(void)
 {
-    uart_setup();
     if (!have_uart) {
         return;
     }
     for (;;) {
         seL4_SetMR(0, FASTIX_IPC_INLINE_DATA_MAX);
-        seL4_MessageInfo_t r = seL4_Call(uart_ep(), seL4_MessageInfo_new(UART_OP_READ, 0, 0, 1));
+        seL4_MessageInfo_t r =
+            seL4_Call(driver_ep(FASTIX_DRV_UART), seL4_MessageInfo_new(UART_OP_READ, 0, 0, 1));
         int64_t rc = (int64_t)seL4_GetMR(0);
         if (rc <= 0) {
             return;
@@ -194,7 +245,7 @@ static void uart_drain_rx(void)
             uint64_t w = seL4_GetMR((int)(1u + i));
             memcpy(tmp + i * 8u, &w, 8u);
         }
-        tty_on_uart_rx(tmp, got);
+        tty_on_input(0, tmp, got);
     }
 }
 
@@ -396,6 +447,7 @@ static void handle_notify(uint64_t badge)
     }
     if ((badge & FASTIX_TTYD_WAKE_BIT_UART) != 0) {
         uart_drain_rx();
+        drain_keyboard();
     }
     if ((badge & FASTIX_TTYD_WAKE_BIT_TIMER) != 0) {
         expire_timers();
@@ -479,9 +531,9 @@ _Noreturn void ttyd_main(void);
 _Noreturn void ttyd_main(void)
 {
     fastix_sys_init();
-    tty_init();
     waiter_init();
-    uart_setup();
+    console_setup();
+    tty_init(have_keyboard);
 
     seL4_CPtr ep = fastix_cptr_l1(FASTIX_CAP_SERVER_EP);
     seL4_Word badge = 0;

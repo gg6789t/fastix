@@ -15,6 +15,8 @@ static const char *const drv_paths[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_BLK]   = "lib/drivers/virtio_blk",
     [FASTIX_DRV_FAULT] = "lib/drivers/fault_test",
     [FASTIX_DRV_NET]   = "lib/drivers/virtio_net",
+    [FASTIX_DRV_GPU]   = "lib/drivers/virtio_gpu",
+    [FASTIX_DRV_KBD]   = "lib/drivers/virtio_keyboard",
 };
 /* clang-format on */
 
@@ -26,6 +28,8 @@ static const char *const drv_names[FASTIX_DRV_COUNT] = {
     [FASTIX_DRV_BLK]   = "virtio_blk",
     [FASTIX_DRV_FAULT] = "fault_test",
     [FASTIX_DRV_NET]   = "virtio_net",
+    [FASTIX_DRV_GPU]   = "virtio_gpu",
+    [FASTIX_DRV_KBD]   = "virtio_keyboard",
 };
 /* clang-format on */
 

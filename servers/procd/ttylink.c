@@ -209,13 +209,24 @@ static void srv_set_timer(uint64_t deadline)
     }
 }
 
+static int install_console_driver(seL4_MessageInfo_t info)
+{
+    if (seL4_MessageInfo_get_length(info) != 1) {
+        return -FASTIX_EINVAL;
+    }
+    seL4_Word kind = seL4_GetMR(0);
+    if (kind != FASTIX_DRV_UART && kind != FASTIX_DRV_GPU && kind != FASTIX_DRV_KBD) {
+        return -FASTIX_EPERM;
+    }
+    return devboot_install_drv_ep(ttyd, (uint32_t)kind);
+}
+
 void ttylink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
 {
     int64_t rc = 0;
     switch (seL4_MessageInfo_get_label(info)) {
     case FASTIX_SRV_GET_DRV_EP:
-        rc = (seL4_GetMR(0) == FASTIX_DRV_UART) ? devboot_install_drv_ep(ttyd, FASTIX_DRV_UART)
-                                                : -FASTIX_EPERM;
+        rc = install_console_driver(info);
         break;
     case FASTIX_SRV_TTY_SIGNAL_PGID:
         rc = srv_signal_pgid((uint32_t)seL4_GetMR(0), (int)seL4_GetMR(1));

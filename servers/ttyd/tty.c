@@ -17,7 +17,7 @@
 #include "ldisc.h"
 #include "tty.h"
 
-#define TTY_COUNT     (1u + FASTIX_MAX_PTYS)
+#define TTY_COUNT     (FASTIX_VT_COUNT + FASTIX_MAX_PTYS)
 #define VTIME_UNIT_NS 100000000ULL /* 0.1 s in nanoseconds */
 
 struct tty_dev {
@@ -39,6 +39,23 @@ struct tty_dev {
 
 static struct tty_dev ttys[TTY_COUNT];
 static uint32_t pts_mask;
+
+_Static_assert(FASTIX_TTY_SLOT_END <= FASTIX_TTY_READY_SLOTS, "TTY readiness page capacity");
+
+static uint32_t vt_index(unsigned vt)
+{
+    return vt == 0 ? 0 : FASTIX_MAX_PTYS + vt;
+}
+
+static unsigned vt_number(uint32_t idx)
+{
+    return idx == 0 ? 0 : idx - FASTIX_MAX_PTYS;
+}
+
+static uint32_t console_slot(uint32_t idx)
+{
+    return idx == 0 ? FASTIX_TTY_SLOT_CONSOLE : FASTIX_TTY_SLOT_TTY2 + vt_number(idx) - 1u;
+}
 
 static uint32_t pty_master_slot(uint32_t pty_idx)
 {
@@ -84,9 +101,9 @@ static void tty_sync_ready(uint32_t tty_idx)
     }
     struct tty_dev *t = &ttys[tty_idx];
     tty_count_changes(t);
-    if (tty_idx == 0) {
+    if (t->is_console) {
         uint32_t ev = FASTIX_POLLOUT | (ldisc_in_avail(&t->ld) > 0 ? FASTIX_POLLIN : 0u);
-        tty_publish_slot(FASTIX_TTY_SLOT_CONSOLE, fastix_ready_make(ev, t->in_seq, 0));
+        tty_publish_slot(console_slot(tty_idx), fastix_ready_make(ev, t->in_seq, 0));
         return;
     }
     uint32_t pty_idx = tty_idx - 1u;
@@ -108,15 +125,18 @@ static void tty_sync_ready(uint32_t tty_idx)
     tty_publish_slot(pty_slave_slot(pty_idx), fastix_ready_make(s_ev, t->in_seq, t->out_free_seq));
 }
 
-void tty_init(void)
+void tty_init(bool native)
 {
     memset(ttys, 0, sizeof(ttys));
-    ttys[0].active = true;
-    ttys[0].is_console = true;
-    ttys[0].gen = 1;
-    ldisc_init(&ttys[0].ld);
     pts_mask = 0;
-    tty_sync_ready(0);
+    for (unsigned vt = 0; vt < (native ? FASTIX_VT_COUNT : 1); vt++) {
+        uint32_t idx = vt_index(vt);
+        ttys[idx].active = true;
+        ttys[idx].is_console = true;
+        ttys[idx].gen = 1;
+        ldisc_init(&ttys[idx].ld);
+        tty_sync_ready(idx);
+    }
 }
 
 static struct tty_dev *find_ctty(uint32_t sid, uint32_t *idx_out)
@@ -169,7 +189,9 @@ static struct tty_dev *resolve_fd(uint32_t slot, int64_t fd, uint32_t *tty_idx, 
     bool master = false;
     if (ep_slot == FASTIX_TTY_SLOT_CONSOLE) {
         idx = 0;
-    } else if (ep_slot >= 2u && ep_slot < 2u + 2u * FASTIX_MAX_PTYS) {
+    } else if (ep_slot >= FASTIX_TTY_SLOT_TTY2 && ep_slot < FASTIX_TTY_SLOT_END) {
+        idx = vt_index(ep_slot - FASTIX_TTY_SLOT_TTY2 + 1u);
+    } else if (ep_slot >= 2u && ep_slot < FASTIX_TTY_SLOT_TTY2) {
         idx = 1u + (ep_slot - 2u) / 2u;
         master = (ep_slot & 1u) == 0u;
     } else {
@@ -194,7 +216,7 @@ static void flush_console_out(struct tty_dev *t)
         if (n == 0) {
             return;
         }
-        ttyd_uart_write(buf, n);
+        ttyd_console_write(vt_number((uint32_t)(t - ttys)), buf, n);
     }
 }
 
@@ -296,11 +318,17 @@ static int64_t open_pts_slave(uint32_t slot, uint32_t pid, uint32_t pty_idx, uin
 int64_t tty_open(uint32_t slot, uint32_t pid, uint32_t dev_tok, uint32_t flags)
 {
     struct tty_procinfo pi = ttyd_read_procinfo(slot);
-    if (dev_tok == FASTIX_TTYDEV_CONSOLE) {
-        uint32_t obj = fastix_tty_obj_make(FASTIX_TTY_SLOT_CONSOLE, ttys[0].gen);
+    if (dev_tok == FASTIX_TTYDEV_CONSOLE ||
+        (dev_tok >= FASTIX_TTYDEV_VT_BASE && dev_tok < FASTIX_TTYDEV_VT_BASE + FASTIX_VT_COUNT)) {
+        uint32_t idx =
+            vt_index(dev_tok == FASTIX_TTYDEV_CONSOLE ? 0 : dev_tok - FASTIX_TTYDEV_VT_BASE);
+        if (!ttys[idx].active) {
+            return -FASTIX_ENODEV;
+        }
+        uint32_t obj = fastix_tty_obj_make(console_slot(idx), ttys[idx].gen);
         int64_t fd = ttyd_vfs_install(slot, pid, obj, flags);
         if (fd >= 0) {
-            maybe_attach_ctty(&ttys[0], &pi, flags);
+            maybe_attach_ctty(&ttys[idx], &pi, flags);
         }
         return fd;
     }
@@ -310,8 +338,8 @@ int64_t tty_open(uint32_t slot, uint32_t pid, uint32_t dev_tok, uint32_t flags)
         if (t == NULL) {
             return -FASTIX_ENXIO;
         }
-        if (idx == 0) {
-            uint32_t obj = fastix_tty_obj_make(FASTIX_TTY_SLOT_CONSOLE, t->gen);
+        if (t->is_console) {
+            uint32_t obj = fastix_tty_obj_make(console_slot(idx), t->gen);
             return ttyd_vfs_install(slot, pid, obj, flags);
         }
         return open_pts_slave(slot, pid, idx - 1u, flags | FASTIX_O_NOCTTY, &pi);
@@ -667,16 +695,18 @@ int64_t tty_ioctl(uint32_t slot, int64_t fd, uint64_t cmd, uint64_t arg, uint32_
 
 /* ---- async events ---- */
 
-void tty_on_uart_rx(const uint8_t *buf, size_t len)
+void tty_on_input(unsigned vt, const uint8_t *buf, size_t len)
 {
-    feed_input(0, buf, len);
+    if (vt < FASTIX_VT_COUNT && ttys[vt_index(vt)].active) {
+        feed_input(vt_index(vt), buf, len);
+    }
 }
 
 void tty_on_release(uint32_t tty_obj)
 {
     uint32_t ep_slot = fastix_tty_obj_slot(tty_obj);
     uint32_t gen = fastix_tty_obj_gen(tty_obj);
-    if (ep_slot < 2u || ep_slot >= 2u + 2u * FASTIX_MAX_PTYS) {
+    if (ep_slot < 2u || ep_slot >= FASTIX_TTY_SLOT_TTY2) {
         return;
     }
     uint32_t pty_idx = (ep_slot - 2u) / 2u;
@@ -743,7 +773,7 @@ bool tty_input_ready(uint32_t tty_idx)
 uint32_t tty_active_pty_count(void)
 {
     uint32_t n = 0;
-    for (uint32_t i = 1u; i < TTY_COUNT; i++) {
+    for (uint32_t i = 1u; i <= FASTIX_MAX_PTYS; i++) {
         if (ttys[i].active) {
             n++;
         }

@@ -89,7 +89,9 @@ static void t_devd_and_uart(void)
     uint64_t drv_cnt = 0, free_b = 0, slots_u = 0, dtb_sz = 0;
     uint64_t run = 0, restarts = 0, pa = 0, irq = 0;
     int ok = devd_info(&drv_cnt, &free_b, &slots_u, &dtb_sz) == 0;
-    ok &= (drv_cnt == FASTIX_DRV_COUNT && dtb_sz > 1024 && free_b > 0);
+    ok &= (drv_cnt == FASTIX_DRV_BASE_COUNT && dtb_sz > 1024 && free_b > 0);
+    ok &= devd_drv_status(FASTIX_DRV_GPU, &run, NULL, NULL, NULL) == 0 && run == 0;
+    ok &= devd_drv_status(FASTIX_DRV_KBD, &run, NULL, NULL, NULL) == 0 && run == 0;
     ok &= devd_drv_status(FASTIX_DRV_UART, &run, &restarts, &pa, &irq) == 0;
     ok &= (run == 1 && restarts == 0 && pa == 0x09000000ULL && irq == 33U);
     ok &= get_drv_ep(FASTIX_DRV_UART) == 0;

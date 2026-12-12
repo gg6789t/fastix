@@ -608,7 +608,9 @@ void vfslink_handle_server_msg(seL4_MessageInfo_t info, unsigned *nret)
         *nret = 3;
         return;
     case FASTIX_SRV_GET_DRV_EP:
-        rc = devboot_install_drv_ep(vfsd, (uint32_t)seL4_GetMR(0));
+        rc = seL4_GetMR(0) < FASTIX_DRV_BASE_COUNT
+                 ? devboot_install_drv_ep(vfsd, (uint32_t)seL4_GetMR(0))
+                 : -FASTIX_EPERM;
         break;
     case FASTIX_SRV_SYS_INFO: {
         struct kobj_stats ks = kobj_stats();

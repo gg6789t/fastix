@@ -62,8 +62,8 @@ void ldisc_init(struct ldisc *ld)
     ld->tio.c_cc[FASTIX_VDISCARD] = 0x0Fu; /* ^O */
     ld->tio.c_cc[FASTIX_VWERASE] = 0x17u;  /* ^W */
     ld->tio.c_cc[FASTIX_VLNEXT] = 0x16u;   /* ^V */
-    ld->ws.ws_row = 24;
-    ld->ws.ws_col = 80;
+    ld->ws.ws_row = FASTIX_VT_ROWS;
+    ld->ws.ws_col = FASTIX_VT_COLS;
 }
 
 static bool out_emit_tab(struct ldisc *ld, uint32_t of)

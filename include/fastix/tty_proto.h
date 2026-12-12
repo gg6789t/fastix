@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <fastix/config.h>
+#include <fastix/console.h>
 #include <fastix/cspace.h>
 #include <fastix/fs_abi.h>
 
@@ -132,12 +133,16 @@ _Static_assert(sizeof(struct fastix_winsize) == 8, "struct winsize must match mu
 #define FASTIX_TTYDEV_CONSOLE  1u
 #define FASTIX_TTYDEV_CTTY     2u
 #define FASTIX_TTYDEV_PTMX     3u
+#define FASTIX_TTYDEV_VT_BASE  4u  /* + zero-based VT index */
 #define FASTIX_TTYDEV_PTS_BASE 16u /* FASTIX_TTYDEV_PTS_BASE + n -> /dev/pts/n */
 
 /* tty_obj_id encoding inside the 27-bit fdexp index (bit 27 is FASTIX_FDEXP_NONBLOCK):
  *   bits 7..0  = endpoint slot: 1 = console, 2 + 2*n = pty n master, 3 + 2*n = pty n slave
  *   bits 26..8 = 19-bit generation counter (rejects stale handles after PTY reuse) */
 #define FASTIX_TTY_SLOT_CONSOLE 1u
+/* tty1 aliases console. The remaining virtual consoles follow the PTY pairs. */
+#define FASTIX_TTY_SLOT_TTY2    (2u + 2u * FASTIX_MAX_PTYS)
+#define FASTIX_TTY_SLOT_END     (FASTIX_TTY_SLOT_TTY2 + FASTIX_VT_COUNT - 1u)
 #define FASTIX_TTY_SLOT_MASK    0xFFu
 #define FASTIX_TTY_GEN_SHIFT    8u
 #define FASTIX_TTY_GEN_MASK     0x7FFFFu
