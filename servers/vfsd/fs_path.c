@@ -130,7 +130,7 @@ static int64_t open_check(struct client *c, struct vnode *v, uint64_t flags, boo
     return vnode_access(v, &cr, want);
 }
 
-int64_t fs_openat(struct client *c, const uint64_t a[6])
+int64_t fs_openat(struct client *c, const uint64_t a[6], uint32_t *owner, uint32_t *extra)
 {
     uint64_t flags = a[2];
     if ((flags & FASTIX_O_ACCMODE) == FASTIX_O_ACCMODE) {
@@ -153,8 +153,18 @@ int64_t fs_openat(struct client *c, const uint64_t a[6])
     if (err == 0) {
         err = open_check(c, v, flags, created);
     }
+    uint32_t tok = err == 0 ? devfs_tty_token(v) : 0;
+    if (tok != 0) {
+        vnode_put(v);
+        *owner = FASTIX_OWNER_TTYD;
+        *extra = tok;
+        return -FASTIX_ESTALEFD;
+    }
     if (err == 0 && (flags & FASTIX_O_TRUNC) && vnode_is_reg(v) && v->size != 0) {
-        err = v->ops->truncate(v, 0);
+        err = client_clear_suid(c, v);
+        if (err == 0) {
+            err = v->ops->truncate(v, 0);
+        }
     }
     struct ofd *o = err == 0 ? ofd_new_vnode(v, (uint32_t)flags) : NULL;
     if (err == 0 && o == NULL) {
@@ -186,6 +196,44 @@ int64_t fs_mkdirat(struct client *c, const uint64_t a[6])
         struct vnode *v;
         err = create_in(c, &w1, m, NULL, 0, &v);
         if (err == 0) {
+            vnode_put(v);
+        }
+    }
+    walk_done(&w1);
+    return err;
+}
+
+int64_t fs_mknodat(struct client *c, const uint64_t a[6])
+{
+    uint32_t fmt = (uint32_t)a[2] & FASTIX_S_IFMT;
+    if (fmt == 0) {
+        fmt = FASTIX_S_IFREG;
+    }
+    if (fmt != FASTIX_S_IFREG && fmt != FASTIX_S_IFIFO && fmt != FASTIX_S_IFCHR &&
+        fmt != FASTIX_S_IFBLK && fmt != FASTIX_S_IFSOCK) {
+        return -FASTIX_EINVAL;
+    }
+    struct cred cr = client_cred(c);
+    if ((fmt == FASTIX_S_IFCHR || fmt == FASTIX_S_IFBLK) && cr.uid != 0) {
+        return -FASTIX_EPERM;
+    }
+    int64_t err = walk_at(c, (int64_t)a[0], a[1], WALK_PARENT, path1, &w1);
+    if (err == 0 && (w1.len == 0 || w1.v != NULL || name_is_dot(w1.name, w1.len))) {
+        err = -FASTIX_EEXIST;
+    } else if (err == 0 && w1.slash) {
+        err = -FASTIX_ENOENT;
+    }
+    if (err == 0) {
+        uint32_t m = fmt | ((uint32_t)a[2] & 0777u & ~client_umask(c));
+        struct vnode *v = NULL;
+        err = create_in(c, &w1, m, NULL, 0, &v);
+        if (err == 0) {
+            if (fmt == FASTIX_S_IFCHR || fmt == FASTIX_S_IFBLK) {
+                v->rdev = a[3];
+                if (v->ops->setattr != NULL) {
+                    err = v->ops->setattr(v);
+                }
+            }
             vnode_put(v);
         }
     }
@@ -535,6 +583,9 @@ int64_t fs_truncate(struct client *c, const uint64_t a[6])
         err = vnode_is_dir(w1.v)    ? -FASTIX_EISDIR
               : !vnode_is_reg(w1.v) ? -FASTIX_EINVAL
                                     : vnode_access(w1.v, &cr, FASTIX_W_OK);
+    }
+    if (err == 0) {
+        err = client_clear_suid(c, w1.v);
     }
     if (err == 0) {
         err = w1.v->ops->truncate(w1.v, a[1]);

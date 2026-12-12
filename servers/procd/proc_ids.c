@@ -26,11 +26,48 @@
 
 /* ---- process groups and sessions ---- */
 
+void proc_sync_info(struct proc *p)
+{
+    if (p->procinfo == NULL) {
+        return;
+    }
+    struct fastix_procinfo cur = { 0 };
+    (void)frame_read(p->procinfo, 0, &cur, sizeof(cur));
+    uint32_t seq = atomic_load_explicit(&cur.seq, memory_order_relaxed);
+    seq = (seq & ~1u) + 2u; /* even version number; single-writer procd updates atomically */
+    uint64_t nf = p->rlim[FASTIX_RLIMIT_NOFILE].rlim_cur;
+    struct fastix_procinfo next = {
+        .seq = seq,
+        .pid = p->pid,
+        .ppid = p->ppid,
+        .pgid = p->pgid,
+        .sid = p->sid,
+        .uid = p->uid,
+        .euid = p->euid,
+        .gid = p->gid,
+        .egid = p->egid,
+        .umask = p->umask,
+        .rlim_nofile = nf > FASTIX_DEFAULT_NOFILE ? FASTIX_DEFAULT_NOFILE : (uint32_t)nf,
+        .ngroups = p->ngroups,
+    };
+    for (uint32_t i = 0; i < p->ngroups && i < FASTIX_NGROUPS_MAX; i++) {
+        next.groups[i] = p->groups[i];
+    }
+    (void)frame_write(p->procinfo, 0, &next, sizeof(next), false);
+    const struct proc *own = p;
+    while (own->vfork_parent_pid != 0 && proc_get(own->vfork_parent_pid) != NULL) {
+        own = proc_get(own->vfork_parent_pid);
+    }
+    if (own != p && own->procinfo != NULL) {
+        (void)frame_write(own->procinfo, 0, &next, sizeof(next), false);
+    }
+}
+
 static bool pgid_exists_in_session(uint32_t pgid, uint32_t sid)
 {
     for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
         struct proc *p = proc_table_at(i);
-        if (p != NULL && !p->zombie && p->pgid == pgid && p->sid == sid) {
+        if (p != NULL && !p->is_server && p->pgid == pgid && p->sid == sid) {
             return true;
         }
     }

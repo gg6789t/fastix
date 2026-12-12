@@ -33,7 +33,8 @@ fi
 
 if [ ! -f "$work/obj/config.mak" ]; then
     (cd "$work/obj" && "$work/src/configure" --target=aarch64 --prefix="$prefix" \
-        --disable-shared CC="$llvm/clang --target=aarch64-none-elf" CFLAGS="$cflags" \
+        --disable-shared --enable-optimize=size \
+        CC="$llvm/clang --target=aarch64-none-elf" CFLAGS="-Os $cflags" \
         AR="$llvm/llvm-ar" RANLIB="$llvm/llvm-ranlib" LIBCC= >"$work/configure.log" 2>&1) ||
         { tail -20 "$work/configure.log"; exit 1; }
 fi

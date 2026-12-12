@@ -70,7 +70,7 @@ static int ensure_parent(struct vnode *root, const char *path, size_t len, struc
 
     struct vnode *cur = root;
     vnode_get(cur);
-    struct cred root_cr = { 0, 0 };
+    struct cred root_cr = { .uid = 0, .gid = 0 };
     size_t i = 0;
 
     for (;;) {
@@ -151,7 +151,7 @@ static int unpack_entry(struct unpack_ctx *ctx, struct vnode *root, const struct
 
     uint32_t fmt = e->mode & FASTIX_S_IFMT;
     uint32_t perm = e->mode & FASTIX_S_IALLUGO;
-    struct cred cr = { e->uid, e->gid };
+    struct cred cr = { .uid = e->uid, .gid = e->gid };
 
     if (fmt == FASTIX_S_IFDIR) {
         struct vnode *v = NULL;

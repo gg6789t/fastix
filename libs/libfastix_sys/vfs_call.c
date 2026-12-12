@@ -14,6 +14,7 @@
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
 #include <fastix/time_abi.h>
+#include <fastix/tty_proto.h>
 #include <fastix/vfs_proto.h>
 #include <fastix_sys/sys.h>
 
@@ -169,12 +170,12 @@ static void copy_out(const struct marshal *ms, int64_t r)
 }
 
 /* One vfsd read/write of `n` window bytes (offset `off` for pread/pwrite). */
-static int64_t window_rw(uint32_t nr, uint64_t fd, uint64_t n, uint64_t off, int *procd_fd)
+static int64_t window_rw(uint32_t nr, uint64_t fd, uint64_t n, uint64_t off, uint32_t *owner_out)
 {
     uint64_t more[FASTIX_CALL_MORE];
     uint64_t a[4] = { fd, (uint64_t)(uintptr_t)fastix_iowin(), n, off };
     int64_t r = fastix_vfs(nr, 4, a, more);
-    *procd_fd = r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD;
+    *owner_out = r == -FASTIX_ESTALEFD ? (uint32_t)more[0] : 0u;
     return r;
 }
 
@@ -263,19 +264,61 @@ static int64_t procd_vec_rw(uint32_t nr, uint64_t fd, const struct iov *iov, uin
     return done;
 }
 
+static int64_t tty_vec_rw(uint32_t base, int is_write, const uint64_t a[6], const struct iov *iov,
+                          uint64_t total, uint32_t *stale_owner)
+{
+    uint64_t done = 0;
+    uint64_t timed = 0;
+    uint64_t tid = (uint64_t)fastix_tid_slot() + 1u;
+    int64_t r = 0;
+    *stale_owner = 0;
+    for (;;) {
+        uint64_t n = total - done < FASTIX_IOWIN_STRIDE ? total - done : FASTIX_IOWIN_STRIDE;
+        uint64_t more[FASTIX_CALL_MORE];
+        fastix_win_enter();
+        if (is_write && n > 0) {
+            iov_copy(iov, a[2], done, fastix_iowin(), n, 1);
+        }
+        uint64_t m[5] = { a[0], (uint64_t)(uintptr_t)fastix_iowin(), n, timed, tid };
+        r = fastix_tty(base, 5, m, more);
+        if (!is_write && r > 0) {
+            iov_copy(iov, a[2], done, fastix_iowin(), (uint64_t)r, 0);
+        }
+        fastix_win_leave();
+        if (r == -FASTIX_EAGAIN &&
+            (more[0] == FASTIX_TTY_RETRY || more[0] == FASTIX_TTY_RETRY_TIMED)) {
+            timed = more[0] == FASTIX_TTY_RETRY_TIMED ? 1u : 0u;
+            continue;
+        }
+        if (r == -FASTIX_ESTALEFD && done == 0) {
+            *stale_owner = (uint32_t)more[0];
+            return r;
+        }
+        if (r <= 0) {
+            break;
+        }
+        done += (uint64_t)r;
+        timed = 0;
+        if (!is_write || (uint64_t)r < n || done >= total) {
+            break;
+        }
+    }
+    return r < 0 && done == 0 ? r : (int64_t)done;
+}
+
 static int64_t vfs_vec_rw(uint32_t base, int is_write, const uint64_t a[6], const struct iov *iov,
-                          uint64_t total, int *procd_fd)
+                          uint64_t total, uint32_t *owner_out)
 {
     uint64_t n, done = 0;
     int64_t r = 0;
-    *procd_fd = 0;
+    *owner_out = 0;
     fastix_win_enter();
     do {
         n = total - done < FASTIX_IOWIN_STRIDE ? total - done : FASTIX_IOWIN_STRIDE;
         if (is_write) {
             iov_copy(iov, a[2], done, fastix_iowin(), n, 1);
         }
-        r = window_rw(base, a[0], n, a[3] + done, procd_fd);
+        r = window_rw(base, a[0], n, a[3] + done, owner_out);
         if (r <= 0) {
             break;
         }
@@ -289,7 +332,7 @@ static int64_t vfs_vec_rw(uint32_t base, int is_write, const uint64_t a[6], cons
 }
 
 /*
- * readv/writev/preadv/pwritev. Cached procd-owned FDs skip vfsd and the I/O window completely;
+ * readv/writev/preadv/pwritev. Cached procd/ttyd FDs skip vfsd directly;
  * any stale hint self-heals on -FASTIX_ESTALEFD.
  */
 static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
@@ -307,29 +350,25 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
     int32_t fd = (int32_t)a[0];
     uint32_t owner = at_off ? FASTIX_OWNER_VFSD : fdcache_get(fd);
     for (unsigned tries = 0; tries < 8u; tries++) {
+        uint32_t next_owner = FASTIX_OWNER_NONE;
         if (!at_off && owner == FASTIX_OWNER_PROCD) {
-            uint32_t next_owner = FASTIX_OWNER_NONE;
             r = procd_vec_rw(base, a[0], iov, a[2], total, &next_owner);
-            if (r != -FASTIX_ESTALEFD) {
-                return r;
-            }
-            owner = next_owner;
-            fdcache_set(fd, owner);
-            continue;
-        }
-        int procd_fd = 0;
-        r = vfs_vec_rw(base, is_write, a, iov, total, &procd_fd);
-        if (!procd_fd) {
-            if (r >= 0) {
+        } else if (!at_off && owner == FASTIX_OWNER_TTYD) {
+            r = tty_vec_rw(base, is_write, a, iov, total, &next_owner);
+        } else {
+            r = vfs_vec_rw(base, is_write, a, iov, total, &next_owner);
+            if (next_owner == 0 && r >= 0) {
                 fdcache_set(fd, FASTIX_OWNER_VFSD);
             }
+        }
+        if (next_owner == 0) {
             return r;
         }
-        fdcache_set(fd, FASTIX_OWNER_PROCD);
+        fdcache_set(fd, next_owner);
         if (at_off) {
             return -FASTIX_ESPIPE;
         }
-        owner = FASTIX_OWNER_PROCD;
+        owner = next_owner;
     }
     return -FASTIX_EBADF;
 }
@@ -338,27 +377,28 @@ int64_t sys_fd_rw(uint32_t nr, int32_t fd, void *buf, uint64_t len)
 {
     uint32_t owner = fdcache_get(fd);
     for (unsigned tries = 0; tries < 8u; tries++) {
+        uint32_t next_owner = FASTIX_OWNER_NONE;
+        int64_t r;
         if (owner == FASTIX_OWNER_PROCD) {
             uint64_t a[3] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)buf, len };
             uint64_t more[FASTIX_CALL_MORE];
-            int64_t r = fastix_call(nr, 3, a, more);
-            if (r != -FASTIX_ESTALEFD) {
-                return r;
+            r = fastix_call(nr, 3, a, more);
+            if (r == -FASTIX_ESTALEFD) {
+                next_owner = (uint32_t)more[0];
             }
-            owner = (uint32_t)more[0];
-            fdcache_set(fd, owner);
-            continue;
-        }
-        int procd_fd = 0;
-        int64_t r = fastix_fd_try_rw(nr, fd, buf, len, &procd_fd);
-        if (!procd_fd) {
-            if (r >= 0) {
+        } else if (owner == FASTIX_OWNER_TTYD) {
+            r = fastix_tty_rw(nr, fd, buf, len, &next_owner);
+        } else {
+            r = fastix_fd_try_rw(nr, fd, buf, len, &next_owner);
+            if (next_owner == 0 && r >= 0) {
                 fdcache_set(fd, FASTIX_OWNER_VFSD);
             }
+        }
+        if (next_owner == 0) {
             return r;
         }
-        owner = FASTIX_OWNER_PROCD;
-        fdcache_set(fd, FASTIX_OWNER_PROCD);
+        owner = next_owner;
+        fdcache_set(fd, owner);
     }
     return -FASTIX_EBADF;
 }
@@ -380,28 +420,78 @@ static int64_t sys_fcntl_lock(const uint64_t a[6])
     return r;
 }
 
+static size_t ioctl_arg_info(uint64_t req, bool *copy_in, bool *copy_out_arg)
+{
+    *copy_in = false;
+    *copy_out_arg = false;
+    switch (req) {
+    case FASTIX_TCGETS:
+        *copy_out_arg = true;
+        return sizeof(struct fastix_termios);
+    case FASTIX_TCSETS:
+    case FASTIX_TCSETSW:
+    case FASTIX_TCSETSF:
+        *copy_in = true;
+        return sizeof(struct fastix_termios);
+    case FASTIX_TIOCGWINSZ:
+        *copy_out_arg = true;
+        return sizeof(struct fastix_winsize);
+    case FASTIX_TIOCSWINSZ:
+        *copy_in = true;
+        return sizeof(struct fastix_winsize);
+    case FASTIX_FIONBIO:
+    case FASTIX_TIOCSPGRP:
+    case FASTIX_TIOCSPTLCK:
+        *copy_in = true;
+        return sizeof(int32_t);
+    case FASTIX_FIONREAD:
+    case FASTIX_TIOCOUTQ:
+    case FASTIX_TIOCGPGRP:
+    case FASTIX_TIOCGSID:
+    case FASTIX_TIOCGPTN:
+    case FASTIX_TIOCGPTLCK:
+        *copy_out_arg = true;
+        return sizeof(int32_t);
+    default:
+        return 0;
+    }
+}
+
 static int64_t sys_ioctl(const uint64_t a[6])
 {
-    uint64_t req = a[1];
-    if (req != FASTIX_FIONBIO && req != FASTIX_FIONREAD) {
-        uint64_t m[3] = { a[0], req, 0 };
-        return fastix_vfs(FASTIX_SYS_ioctl, 3, m, NULL);
-    }
-    if (a[2] == 0) {
+    uint64_t req = (uint32_t)a[1];
+    bool c_in = false, c_out = false;
+    size_t sz = ioctl_arg_info(req, &c_in, &c_out);
+    if (sz != 0 && a[2] == 0) {
         return -FASTIX_EFAULT;
     }
-    fastix_win_enter();
-    int32_t *w = (int32_t *)fastix_iowin();
-    if (req == FASTIX_FIONBIO) {
-        __builtin_memcpy(w, (const void *)(uintptr_t)a[2], sizeof(*w));
+    bool vfs_only = (req == FASTIX_FIOCLEX || req == FASTIX_FIONCLEX || req == FASTIX_FIONBIO);
+    int32_t fd = (int32_t)a[0];
+    uint32_t owner = vfs_only ? FASTIX_OWNER_VFSD : fdcache_get(fd);
+    for (unsigned tries = 0; tries < 4u; tries++) {
+        uint64_t more[FASTIX_CALL_MORE];
+        fastix_win_enter();
+        void *w = fastix_iowin();
+        if (sz != 0 && c_in) {
+            __builtin_memcpy(w, (const void *)(uintptr_t)a[2], sz);
+        }
+        uint64_t m[3] = { a[0], req, sz != 0 ? (uint64_t)(uintptr_t)w : a[2] };
+        int64_t r = owner == FASTIX_OWNER_TTYD ? fastix_tty(FASTIX_SYS_ioctl, 3, m, more)
+                                               : fastix_vfs(FASTIX_SYS_ioctl, 3, m, more);
+        if (r == 0 && sz != 0 && c_out) {
+            __builtin_memcpy((void *)(uintptr_t)a[2], w, sz);
+        }
+        fastix_win_leave();
+        if (r != -FASTIX_ESTALEFD || vfs_only) {
+            return r;
+        }
+        owner = (uint32_t)more[0];
+        fdcache_set(fd, owner);
+        if (owner == FASTIX_OWNER_PROCD) {
+            return -FASTIX_ENOTTY;
+        }
     }
-    uint64_t m[3] = { a[0], req, (uint64_t)(uintptr_t)w };
-    int64_t r = fastix_vfs(FASTIX_SYS_ioctl, 3, m, NULL);
-    if (r == 0 && req == FASTIX_FIONREAD) {
-        __builtin_memcpy((void *)(uintptr_t)a[2], w, sizeof(*w));
-    }
-    fastix_win_leave();
-    return r;
+    return -FASTIX_ENOTTY;
 }
 
 static int64_t sys_getrandom(const uint64_t a[6])
@@ -487,6 +577,14 @@ int64_t sys_vfs_call(uint32_t nr, const uint64_t a[6])
     fastix_win_leave();
     if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD) {
         return fastix_call(nr, 6, a, NULL);
+    }
+    if (nr == FASTIX_SYS_openat && r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_TTYD) {
+        uint64_t ta[2] = { more[1], a[2] };
+        r = fastix_tty(FASTIX_TTY_OPEN, 2, ta, NULL);
+        if (r >= 0) {
+            fdcache_set((int32_t)r, FASTIX_OWNER_TTYD);
+        }
+        return r;
     }
     fdcache_note_vfs(nr, a, r);
     return r;

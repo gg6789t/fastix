@@ -45,6 +45,8 @@ struct client *client_find_pid(uint32_t pid);
 /* Effective (and real) credentials and umask, read from the client's procinfo page. */
 struct cred client_cred(const struct client *c);
 struct cred client_real_cred(const struct client *c);
+/* Drops v's set-ID bits if c may not keep them (call before changing its data). 0 or -errno. */
+LIBOS_MUST_CHECK int client_clear_suid(const struct client *c, struct vnode *v);
 uint32_t client_umask(const struct client *c);
 
 /* The root directory every client sees (no chroot yet). */
@@ -53,6 +55,10 @@ struct vnode *vfs_root(void);
 /* Runs one procd work item; out_extra receives reply words MR2..MR5. */
 int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a[4],
                     uint64_t out_extra[4]);
+
+/* ttyd -> vfsd downward FD install & OFD release polling (Rank 40 -> Rank 30). */
+int64_t client_ttyd_install(uint32_t slot, uint32_t pid, uint32_t tty_obj, uint32_t flags);
+unsigned client_ttyd_poll_rel(uint32_t out[4]);
 
 /* OFDs */
 struct ofd *ofd_new_vnode(struct vnode *v, uint32_t flags); /* takes the caller's v reference */

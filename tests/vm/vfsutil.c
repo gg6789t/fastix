@@ -43,7 +43,14 @@ int str_same(const char *a, const char *b)
 
 int64_t v_open(const char *path, uint64_t flags, uint64_t mode)
 {
-    return fastix_vfs4(FASTIX_SYS_openat, FDCWD, put(OFF_P1, path), flags, mode);
+    uint64_t a[4] = { FDCWD, put(OFF_P1, path), flags, mode };
+    uint64_t more[FASTIX_CALL_MORE];
+    int64_t r = fastix_vfs(FASTIX_SYS_openat, 4, a, more);
+    if (r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_TTYD) {
+        uint64_t ta[2] = { more[1], flags };
+        r = fastix_tty(FASTIX_TTY_OPEN, 2, ta, NULL);
+    }
+    return r;
 }
 
 int64_t v_close(int64_t fd)

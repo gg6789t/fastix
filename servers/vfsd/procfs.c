@@ -7,6 +7,7 @@
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
 #include <fastix/mman.h>
+#include <fastix/tty_proto.h>
 #include <fastix/vfs_proto.h>
 #include <fastix_sys/sys.h>
 #include <libos/mem.h>
@@ -736,6 +737,16 @@ static int p_readlink(struct vnode *v, char *buf, size_t cap, size_t *len)
             sb_str(&b, o->kind == FASTIX_OBJ_PIPE ? "pipe:[" : "eventfd:[");
             sb_u64(&b, o->obj);
             sb_ch(&b, ']');
+        } else if (o->owner == FASTIX_OWNER_TTYD) {
+            uint32_t s = fastix_tty_obj_slot(o->obj);
+            if (s == FASTIX_TTY_SLOT_CONSOLE) {
+                sb_str(&b, "/dev/console");
+            } else if (s >= 3u && (s & 1u) == 1u) {
+                sb_str(&b, "/dev/pts/");
+                sb_u64(&b, (s - 3u) / 2u);
+            } else {
+                sb_str(&b, "/dev/ptmx");
+            }
         } else if (vnode_is_dir(o->v)) {
             size_t plen = 0;
             const char *p = vfs_dir_path(o->v, gen_buf, sizeof(gen_buf), &plen);

@@ -134,7 +134,7 @@ static void test_parse_and_unpack(void)
     CHECK(cpio_find(arch.data, arch.len, "bin/missing", &e) == -FASTIX_ENOENT);
 
     /* Unpack into a mounted tmpfs and verify every unpacked file, symlink, and hardlink. */
-    struct cred root_cr = { 0, 0 };
+    struct cred root_cr = { .uid = 0, .gid = 0 };
     struct vnode *root = NULL;
     struct mount *m = NULL;
     CHECK(tmpfs_new(1ULL << 20, 0755u, &root_cr, &root) == 0);

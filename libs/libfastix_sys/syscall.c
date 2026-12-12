@@ -122,6 +122,9 @@ int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
     if (is_vfs_nr(nr)) {
         return sys_vfs_call(nr, a);
     }
+    if (nr == FASTIX_SYS_socket) {
+        return -FASTIX_EAFNOSUPPORT; /* sockets come with netd (Phase 7) */
+    }
     if ((nr >= FASTIX_SYSGRP_NET && nr < FASTIX_SYSGRP_SYS) || nr >= FASTIX_SYSGRP_END) {
         return -FASTIX_ENOSYS; /* sockets come with netd (Phase 7) */
     }
@@ -149,6 +152,41 @@ int64_t fastix_thread_create(uint64_t entry, uint64_t stack, uint64_t arg, uint6
     return fastix_call(FASTIX_SYS_thread_create, 7, a, NULL);
 }
 
+static int cp_prep_rw(uint32_t nr, const uint64_t a[6], struct fastix_cp_plan *plan,
+                      int64_t *done_res)
+{
+    int32_t fd = (int32_t)a[0];
+    uint32_t owner = fdcache_get(fd);
+    if (owner == FASTIX_OWNER_TTYD) {
+        *done_res = sys_fd_rw(nr, fd, (void *)(uintptr_t)a[1], a[2]);
+        return 0;
+    }
+    if (owner != FASTIX_OWNER_PROCD) {
+        uint32_t real_owner = 0;
+        int64_t r = fastix_fd_try_rw(nr, fd, (void *)(uintptr_t)a[1], a[2], &real_owner);
+        if (real_owner == FASTIX_OWNER_TTYD) {
+            fdcache_set(fd, FASTIX_OWNER_TTYD);
+            *done_res = sys_fd_rw(nr, fd, (void *)(uintptr_t)a[1], a[2]);
+            return 0;
+        }
+        if (real_owner != FASTIX_OWNER_PROCD) {
+            if (r >= 0) {
+                fdcache_set(fd, FASTIX_OWNER_VFSD);
+            }
+            *done_res = r;
+            return 0;
+        }
+        fdcache_set(fd, FASTIX_OWNER_PROCD);
+    }
+    plan->ep = fastix_procd_ep();
+    plan->msginfo = seL4_MessageInfo_new(nr, 0, 0, 3).words[0];
+    plan->mr[0] = a[0];
+    plan->mr[1] = a[1];
+    plan->mr[2] = a[2];
+    plan->mr[3] = nr; /* carried to .Lstale_fd in syscall_cp.s; procd ignores mr[3] (len=3) */
+    return 1;
+}
+
 int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_plan *plan,
                            int64_t *done_res)
 {
@@ -158,26 +196,7 @@ int fastix_syscall_cp_prep(uint32_t nr, const uint64_t a[6], struct fastix_cp_pl
         return 0;
     }
     if (nr == FASTIX_SYS_read || nr == FASTIX_SYS_write) {
-        int32_t fd = (int32_t)a[0];
-        if (fdcache_get(fd) != FASTIX_OWNER_PROCD) {
-            int procd_fd = 0;
-            int64_t r = fastix_fd_try_rw(nr, fd, (void *)(uintptr_t)a[1], a[2], &procd_fd);
-            if (!procd_fd) {
-                if (r >= 0) {
-                    fdcache_set(fd, FASTIX_OWNER_VFSD);
-                }
-                *done_res = r;
-                return 0;
-            }
-            fdcache_set(fd, FASTIX_OWNER_PROCD);
-        }
-        plan->ep = fastix_procd_ep();
-        plan->msginfo = seL4_MessageInfo_new(nr, 0, 0, 3).words[0];
-        plan->mr[0] = a[0];
-        plan->mr[1] = a[1];
-        plan->mr[2] = a[2];
-        plan->mr[3] = nr; /* carried to .Lstale_fd in syscall_cp.s; procd ignores mr[3] (len=3) */
-        return 1;
+        return cp_prep_rw(nr, a, plan, done_res);
     }
     if (is_vfs_nr(nr)) {
         *done_res = sys_vfs_call(nr, a);

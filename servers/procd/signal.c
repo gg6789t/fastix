@@ -20,6 +20,7 @@
 #include "sig_internal.h"
 #include "signal.h"
 #include "timer.h"
+#include "ttylink.h"
 
 _Static_assert(((FASTIX_SYS_rt_sigreturn << 12) | 1) == FASTIX_SIGRETURN_MSGINFO,
                "FASTIX_SIGRETURN_MSGINFO out of sync with FASTIX_SYS_rt_sigreturn");
@@ -53,21 +54,14 @@ bool sig_valid(int sig)
 
 enum def_action sig_default_action(int sig)
 {
-    switch (sig) {
-    case FASTIX_SIGCHLD:
-    case FASTIX_SIGURG:
-    case FASTIX_SIGWINCH:
+    if (sig == FASTIX_SIGCHLD || sig == FASTIX_SIGURG || sig == FASTIX_SIGWINCH) {
         return DEF_IGN;
-    case FASTIX_SIGSTOP:
-    case FASTIX_SIGTSTP:
-    case FASTIX_SIGTTIN:
-    case FASTIX_SIGTTOU:
-        return DEF_STOP;
-    case FASTIX_SIGCONT:
-        return DEF_CONT;
-    default:
-        return DEF_TERM;
     }
+    if (sig == FASTIX_SIGSTOP || sig == FASTIX_SIGTSTP || sig == FASTIX_SIGTTIN ||
+        sig == FASTIX_SIGTTOU) {
+        return DEF_STOP;
+    }
+    return sig == FASTIX_SIGCONT ? DEF_CONT : DEF_TERM;
 }
 
 /* ---- lifecycle ---- */
@@ -255,6 +249,8 @@ static void stop_process(struct proc *p, int sig)
     proc_wake_waiter(parent);
 }
 
+static void kick_thread(struct thread *t);
+
 static void continue_process(struct proc *p)
 {
     if (p->zombie) {
@@ -283,6 +279,14 @@ static void continue_process(struct proc *p)
     struct proc *parent = proc_get(p->ppid);
     sig_send_child(parent, p, FASTIX_CLD_CONTINUED, FASTIX_SIGCONT);
     proc_wake_waiter(parent);
+    LIST_FOREACH(n, &p->threads)
+    {
+        struct thread *t = LIST_ENTRY(n, struct thread, link);
+        if (!t->exited && sig_next_deliverable(t) != 0) {
+            kick_thread(t);
+            break;
+        }
+    }
 }
 
 /* ---- frame delivery ---- */
@@ -552,6 +556,9 @@ static int first_action(const struct thread *t)
         }
         enum def_action act = sig_default_action(sig);
         bool init_immune = t->proc->pid == 1 && (sig == FASTIX_SIGKILL || sig == FASTIX_SIGTERM);
+        if (act == DEF_STOP) {
+            return 1;
+        }
         if (act != DEF_IGN && act != DEF_CONT && !init_immune) {
             return 2;
         }
@@ -559,11 +566,7 @@ static int first_action(const struct thread *t)
     return 0;
 }
 
-/*
- * True if `t` is inside a libfastix_sys I/O window section (fastix/vspace.h) and delivery
- * would only run a handler or drop ignored signals. The thread is then left alone (it may be
- * waiting for vfsd); for a handler it is asked to call procd when the section ends.
- */
+/* True if `t` is inside a libfastix_sys I/O window section and delivery can wait. */
 static bool hold_for_window(struct thread *t)
 {
     uint32_t busy = 0;
@@ -576,6 +579,9 @@ static bool hold_for_window(struct thread *t)
         uint32_t one = 1;
         off = FASTIX_TFLAGS_OFF + offsetof(struct fastix_tflags, sig_deferred);
         (void)frame_write(t->ipcbuf, off, &one, sizeof(one), false);
+    }
+    if (act != 0) {
+        ttylink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
     }
     return act != 2;
 }
@@ -602,6 +608,7 @@ static void kick_thread(struct thread *t)
     if (hold_for_window(t)) {
         return; /* libfastix_sys calls procd when its window section ends */
     }
+    ttylink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
     seL4_UserContext regs;
     if (seL4_TCB_ReadRegisters(t->tcb.cap, 1, 0, ARCH_REGS_COUNT, &regs) != seL4_NoError) {
         return;

@@ -217,7 +217,7 @@ int path_create(struct vnode *root, const char *path, uint32_t mode, const char 
 {
     struct vnode *dir = NULL;
     const char *name = NULL;
-    struct cred cr = { 0, 0 };
+    struct cred cr = { .uid = 0, .gid = 0 };
     int err = walk_parent(root, path, &dir, &name);
     if (err == 0) {
         size_t tlen = target != NULL ? strlen(target) : 0;

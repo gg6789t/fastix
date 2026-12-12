@@ -65,10 +65,11 @@
 #define FASTIX_MINSIGSTKSZ 6144
 
 /* si_code values */
-#define FASTIX_SI_USER  0
-#define FASTIX_SI_QUEUE (-1)
-#define FASTIX_SI_TIMER (-2)
-#define FASTIX_SI_TKILL (-6)
+#define FASTIX_SI_USER   0
+#define FASTIX_SI_KERNEL 0x80
+#define FASTIX_SI_QUEUE  (-1)
+#define FASTIX_SI_TIMER  (-2)
+#define FASTIX_SI_TKILL  (-6)
 
 #define FASTIX_ILL_ILLOPC  1
 #define FASTIX_SEGV_MAPERR 1 /* address not mapped */

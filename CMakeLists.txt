@@ -165,6 +165,7 @@ target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
 add_library(fastix_sys STATIC libs/libfastix_sys/fdcache.c libs/libfastix_sys/syscall.c
             libs/libfastix_sys/vfs_call.c arch/aarch64/fastix_sys_leaf.S)
 fastix_sel4_target(fastix_sys)
+target_compile_options(fastix_sys PRIVATE -Os -ffunction-sections -fdata-sections)
 target_include_directories(fastix_sys PRIVATE libs/libfastix_sys/include)
 set_target_properties(fastix_sys PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/sysroot/usr/lib")
@@ -177,8 +178,10 @@ fastix_libc_program(libc_spawn tests/libc/libc_spawn.c)
 fastix_libc_program(libc_sys5d tests/libc/libc_sys5d.c)
 fastix_libc_program(libc_5f tests/libc/libc_5f.c)
 fastix_libc_program(libc_fdcache tests/libc/libc_fdcache.c)
+fastix_libc_program(libc_tty tests/libc/libc_tty.c)
+fastix_libc_program(libc_groups tests/libc/libc_groups.c)
 set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin libc_pthread libc_spawn libc_sys5d libc_5f
-    libc_fdcache)
+    libc_fdcache libc_tty libc_groups)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")
@@ -192,6 +195,10 @@ foreach(bin IN LISTS FASTIX_INITRAMFS_BINS)
 endforeach()
 
 # --- initramfs.cpio: deterministic SVR4 newc CPIO archive ---
+set(FASTIX_CUSTOM_INITRAMFS "" CACHE FILEPATH "Optional custom rootfs.cpio (e.g. from rootfs/mkrootfs.py)")
+if(FASTIX_CUSTOM_INITRAMFS)
+    set(FASTIX_INITRAMFS "${FASTIX_CUSTOM_INITRAMFS}")
+else()
 set(FASTIX_INITRAMFS "${CMAKE_CURRENT_BINARY_DIR}/initramfs.cpio")
 set(INITRAMFS_ARGS
     --out "${FASTIX_INITRAMFS}"
@@ -226,6 +233,7 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mkinitramfs.py"
             ${bin_stripped_files} ${driver_stripped_files}
     VERBATIM)
+endif()
 
 # --- vfsd: VFS server, run by procd as a system process (docs/adr/0003-vfsd-core.md) ---
 add_executable(vfsd
@@ -255,9 +263,21 @@ target_link_libraries(vfsd PRIVATE libos)
 target_link_options(vfsd PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 set_target_properties(vfsd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
-# Embed only the two core bootstrap servers (devd, vfsd) and initramfs.cpio into procd.
+# --- ttyd: terminal & PTY server, run by procd at Rank 40 (docs/adr/0013-ttyd.md) ---
+add_executable(ttyd
+    servers/ttyd/start.S
+    servers/ttyd/ldisc.c
+    servers/ttyd/main.c
+    servers/ttyd/tty.c)
+fastix_sel4_target(ttyd)
+target_include_directories(ttyd PRIVATE libs/libfastix_sys/include)
+target_link_libraries(ttyd PRIVATE libos)
+target_link_options(ttyd PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
+set_target_properties(ttyd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+# Embed the core bootstrap servers (devd, vfsd, ttyd) and initramfs.cpio into procd.
 # Unstripped ELFs stay in build/ for debugging.
-set(FASTIX_BOOT_SERVERS devd vfsd)
+set(FASTIX_BOOT_SERVERS devd vfsd ttyd)
 set(IMAGES_ASM "${CMAKE_CURRENT_BINARY_DIR}/images.S")
 set(images_text "")
 set(image_files "${FASTIX_INITRAMFS}")
@@ -318,6 +338,7 @@ add_executable(procd
     servers/procd/ticker.c
     servers/procd/thread.c
     servers/procd/timer.c
+    servers/procd/ttylink.c
     servers/procd/vdso.c
     servers/procd/vfslink.c
     servers/procd/vmspace.c

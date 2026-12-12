@@ -126,6 +126,8 @@ struct proc {
     uint32_t sid;
     uint32_t uid, euid, suid;
     uint32_t gid, egid, sgid;
+    uint32_t ngroups;
+    uint32_t groups[FASTIX_NGROUPS_MAX];
     uint32_t umask;
 
     bool zombie;

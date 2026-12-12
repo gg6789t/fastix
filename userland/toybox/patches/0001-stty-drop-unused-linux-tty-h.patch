@@ -1,0 +1,16 @@
+Replace Linux-only <linux/tty.h> include in toys/pending/stty.c with a portable
+NR_LDISCS fallback; stty.c only needs NR_LDISCS for the optional "line" setting.
+
+--- a/toys/pending/stty.c
++++ b/toys/pending/stty.c
+@@ -38,7 +38,9 @@
+ #define FOR_stty
+ #include "toys.h"
+ 
+-#include <linux/tty.h>
++#ifndef NR_LDISCS
++#define NR_LDISCS 30
++#endif
+ 
+ GLOBALS(
+   char *F;

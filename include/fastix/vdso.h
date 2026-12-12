@@ -12,6 +12,8 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
+#include <fastix/config.h>
+
 struct fastix_vdso_data {
     _Atomic uint32_t seq;
     uint32_t shift; /* ns = mono_base_ns + ((counter - counter_base) * mult >> shift) */
@@ -36,6 +38,8 @@ struct fastix_procinfo {
     uint32_t egid;
     uint32_t umask;
     uint32_t rlim_nofile;
+    uint32_t ngroups;
+    uint32_t groups[FASTIX_NGROUPS_MAX];
 };
 
 #define FASTIX_VDSO_SHIFT 32

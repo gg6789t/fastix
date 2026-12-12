@@ -23,7 +23,22 @@ struct mount;
 struct cred {
     uint32_t uid; /* effective */
     uint32_t gid; /* effective */
+    uint32_t ngroups;
+    uint32_t groups[FASTIX_NGROUPS_MAX];
 };
+
+static inline bool cred_in_group(const struct cred *cr, uint32_t gid)
+{
+    if (cr->gid == gid) {
+        return true;
+    }
+    for (uint32_t i = 0; i < cr->ngroups && i < FASTIX_NGROUPS_MAX; i++) {
+        if (cr->groups[i] == gid) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /* One directory entry produced by readdir. */
 struct dir_entry {
@@ -141,6 +156,10 @@ int vnode_access(const struct vnode *v, const struct cred *cr, uint32_t mask);
 
 /* Sticky-directory rule for removing/renaming `v` out of `dir`: 0 or -EPERM. */
 int vnode_may_delete(const struct vnode *dir, const struct vnode *v, const struct cred *cr);
+
+/* Clears S_ISUID and (when S_IXGRP is set) S_ISGID of a regular file that a non-root process is
+ * about to change. Returns 0, or setattr's error (then the file must not be changed). */
+LIBOS_MUST_CHECK int vnode_clear_suid(struct vnode *v, const struct cred *cr);
 
 /* Fills a struct stat for v (st_dev = mount id). */
 void vnode_stat(const struct vnode *v, struct fastix_stat *st);

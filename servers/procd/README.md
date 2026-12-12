@@ -2,14 +2,13 @@
 
 The seL4 root task and process executive (AGENTS.md 6.3 B).
 
-**Current (Phase 5):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
-into shared read-only frames, spawns isolated `devd` (handing over the runtime DTB, Device
-Untypeds, `IRQControl`, a 4 MB RAM untyped, and the shared initramfs mapping), starts PID 1 from
-`/bin/vmtest` in `initramfs.cpio`, starts `vfsd` as a system process (PID 2) with the same
-initramfs mapping and a reserved 128 MB page-cache window (`FASTIX_VFSD_PCACHE_BASE`), and serves
-process lifecycle, VM (including file-backed `mmap`/`msync` over the unified page cache), signals,
-timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`, and downward Rank
-20/30 → Rank 10 server control calls in a single-threaded event loop.
+**Current (Phase 6):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
+into shared read-only frames, spawns isolated `devd` (Rank 20), `vfsd` (PID 2, Rank 30), and
+`ttyd` (PID 3, Rank 40), starts PID 1 from `/sbin/init` if present in `initramfs.cpio` else
+`/bin/vmtest`, and serves process lifecycle, VM (including file-backed `mmap`/`msync` over the
+unified page cache), signals, timers, threads, futex, pipes, eventfd, file-backed
+`execve`/`posix_spawn_fast`, `reboot`/`sysinfo`/`getgroups`/`setgroups`, and downward Rank
+20/30/40 → Rank 10 server control calls in a single-threaded event loop.
 
 - **IPC operations:**
   - Process & thread: `exit` (thread), `exit_group`, `fork`, `vfork`, `posix_spawn_fast`, `execve`
@@ -19,7 +18,8 @@ timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`,
     `getpgid`/`setpgid`/`getsid`/`setsid`, `get/set{uid,euid,reuid,resuid,gid,egid,regid,resgid}`,
     `umask`, `sched_yield`, `sched_getaffinity`/`setaffinity`, `uname`/`sethostname`/`setdomainname`,
     `getrlimit`/`setrlimit`/`prlimit64` (enforcing `RLIMIT_DATA`, `RLIMIT_NPROC`, and syncing
-    `RLIMIT_NOFILE` to `procinfo` for `vfsd`), `times`, `getrusage`.
+    `RLIMIT_NOFILE` to `procinfo` for `vfsd`), `times`, `getrusage`, `getgroups`/`setgroups`
+    (`FASTIX_NGROUPS_MAX=32` synced to `procinfo`), `sysinfo`, `reboot`.
   - Memory: `brk`, `mmap` (anonymous and file-backed `MAP_PRIVATE`/`MAP_SHARED`), `munmap`,
     `mprotect`, `msync`, `madvise`, `mremap`.
   - Signals: `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`, `rt_sigreturn`,
@@ -38,6 +38,9 @@ timers, threads, futex, pipes, eventfd, file-backed `execve`/`posix_spawn_fast`,
     `MSYNC`), `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`, `FASTIX_SRV_INITRAMFS_INFO`,
     `FASTIX_SRV_GET_DRV_EP`, `FASTIX_SRV_PCACHE_{ALLOC,FREE,INVALIDATE,WRPROTECT,DMA_BEGIN,DMA_END}`,
     and `procfs` queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
+  - From `ttyd` (`FASTIX_SRVID_TTYD`, rank 40 → 10, `ttylink.c`): `FASTIX_SRV_TTYD_SIGNAL_PGID`,
+    `FASTIX_SRV_TTYD_SIGNAL_SID`, `FASTIX_SRV_TTYD_PGID_IN_SID`, `FASTIX_SRV_TTYD_SET_TIMER`,
+    and `FASTIX_SRV_TTYD_GET_VFS_EP`.
   - With `FASTIX_TEST_HOOKS`: test labels in `fastix/abi.h` (ping, stats, vm stats, last kill, ipc
     count, spawn, get driver endpoint).
 - **Faults:** VM faults resolve demand-zero, COW, sole-owner upgrade, and shared pages; unhandled

@@ -131,32 +131,6 @@ struct thread *proc_thread_from_badge(uint64_t badge)
 }
 
 /* Updates the read-only procinfo page using the seqlock protocol. */
-void proc_sync_info(struct proc *p)
-{
-    if (p->procinfo == NULL) {
-        return;
-    }
-    struct fastix_procinfo cur = { 0 };
-    (void)frame_read(p->procinfo, 0, &cur, sizeof(cur));
-    uint32_t seq = atomic_load_explicit(&cur.seq, memory_order_relaxed);
-    seq = (seq & ~1u) + 2u; /* even version number; single-writer procd updates atomically */
-    uint64_t nf = p->rlim[FASTIX_RLIMIT_NOFILE].rlim_cur;
-    struct fastix_procinfo next = {
-        .seq = seq,
-        .pid = p->pid,
-        .ppid = p->ppid,
-        .pgid = p->pgid,
-        .sid = p->sid,
-        .uid = p->uid,
-        .euid = p->euid,
-        .gid = p->gid,
-        .egid = p->egid,
-        .umask = p->umask,
-        .rlim_nofile = nf > FASTIX_DEFAULT_NOFILE ? FASTIX_DEFAULT_NOFILE : (uint32_t)nf,
-    };
-    (void)frame_write(p->procinfo, 0, &next, sizeof(next), false);
-}
-
 /* Picks the next pid whose table slot is free. */
 static int pid_alloc(uint32_t *pid)
 {
@@ -199,6 +173,8 @@ static int proc_alloc(struct proc *parent, uint32_t ppid, struct proc **out)
         p->gid = parent->gid;
         p->egid = parent->egid;
         p->sgid = parent->sgid;
+        p->ngroups = parent->ngroups;
+        memcpy(p->groups, parent->groups, sizeof(p->groups));
         p->umask = parent->umask;
         memcpy(p->comm, parent->comm, sizeof(p->comm));
         memcpy(p->exe, parent->exe, sizeof(p->exe));
@@ -492,6 +468,7 @@ int proc_vfork(struct thread *caller, struct reply_obj *parent_reply, struct pro
     vms_shm_get(parent->iowin); /* same address space, same I/O windows until execve */
     p->iowin = parent->iowin;
     p->vfork_parent_pid = parent->pid;
+    proc_sync_info(p); /* child sees its own pid/pgid through the shared procinfo page */
 
     /* Child borrows caller's IPC buffer (caller stays parked in vfork until child exits/execs). */
     err = build_base_caps(p, 0);
@@ -532,6 +509,7 @@ void proc_vfork_wake_parent(struct proc *child)
     if (parent == NULL || parent->zombie) {
         return;
     }
+    proc_sync_info(parent); /* restore parent's pid/pgid in the shared procinfo page */
     struct list_node *n;
     LIST_FOREACH(n, &parent->threads)
     {

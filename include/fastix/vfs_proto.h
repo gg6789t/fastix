@@ -20,21 +20,33 @@
 #define FASTIX_OWNER_NONE  0u
 #define FASTIX_OWNER_VFSD  1u
 #define FASTIX_OWNER_PROCD 2u
+#define FASTIX_OWNER_TTYD  3u
 
 /* Kinds of procd objects (work item flags). */
 #define FASTIX_OBJ_PIPE    1u
 #define FASTIX_OBJ_EVENTFD 2u
 
-/* Exported FD table: one 32-bit word per FD (owner << 28 | object index; 0 = closed),
- * written by vfsd with single atomic stores and mapped read-only in procd. */
+/* Exported FD table: one 32-bit word per FD (owner << 28 | flags | object index; 0 = closed),
+ * written by vfsd with single atomic stores and mapped read-only in procd and ttyd. */
 #define FASTIX_FDEXP_OWNER_SHIFT 28
-#define FASTIX_FDEXP_INDEX_MASK  0x0FFFFFFFu
+#define FASTIX_FDEXP_NONBLOCK    (1u << 27) /* O_NONBLOCK mirror for TTYD/NETD direct paths */
+#define FASTIX_FDEXP_INDEX_MASK  0x07FFFFFFu
 #define FASTIX_FDEXP_PAGES \
     ((FASTIX_DEFAULT_NOFILE * sizeof(uint32_t) + FASTIX_PAGE_SIZE - 1u) / FASTIX_PAGE_SIZE)
 
 static inline uint32_t fastix_fdexp_obj(uint32_t owner, uint32_t index)
 {
     return (owner << FASTIX_FDEXP_OWNER_SHIFT) | (index & FASTIX_FDEXP_INDEX_MASK);
+}
+
+static inline uint32_t fastix_fdexp_owner(uint32_t word)
+{
+    return word >> FASTIX_FDEXP_OWNER_SHIFT;
+}
+
+static inline uint32_t fastix_fdexp_index(uint32_t word)
+{
+    return word & FASTIX_FDEXP_INDEX_MASK;
 }
 
 /* vfsd -> procd server calls (FASTIX_BADGE_SERVER, srvid FASTIX_SRVID_VFSD; rank 30 -> 10). */

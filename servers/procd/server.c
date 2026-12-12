@@ -24,6 +24,7 @@
 #include "signal.h"
 #include "sys_misc.h"
 #include "timer.h"
+#include "ttylink.h"
 #include "vdso.h"
 #include "server_internal.h"
 #include "vfslink.h"
@@ -714,8 +715,11 @@ static enum outcome dispatch(seL4_Word badge, seL4_MessageInfo_t info, unsigned 
         return OUT_NONE;
     }
     if (fastix_badge_type(badge) == FASTIX_BADGE_SERVER) {
-        if (fastix_badge_pid(badge) == FASTIX_SRVID_VFSD) {
+        uint32_t srvid = fastix_badge_pid(badge);
+        if (srvid == FASTIX_SRVID_VFSD) {
             vfslink_handle_server_msg(info, nret);
+        } else if (srvid == FASTIX_SRVID_TTYD) {
+            ttylink_handle_server_msg(info, nret);
         } else {
             devboot_handle_server_msg(badge, info, nret);
         }

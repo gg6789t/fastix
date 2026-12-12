@@ -14,6 +14,7 @@
 #define FASTIX_MAX_PROCS            4096
 #define FASTIX_PID_MAX              32767
 #define FASTIX_MAX_THREADS_PER_PROC 1024
+#define FASTIX_NGROUPS_MAX          32 /* supplementary groups per process (= musl NGROUPS_MAX) */
 
 /* Files and paths */
 #define FASTIX_DEFAULT_NOFILE 1024

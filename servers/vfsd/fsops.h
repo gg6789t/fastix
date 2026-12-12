@@ -12,8 +12,9 @@
 #include "namei.h"
 
 /* fs_path.c */
-int64_t fs_openat(struct client *c, const uint64_t a[6]);
+int64_t fs_openat(struct client *c, const uint64_t a[6], uint32_t *owner, uint32_t *extra);
 int64_t fs_mkdirat(struct client *c, const uint64_t a[6]);
+int64_t fs_mknodat(struct client *c, const uint64_t a[6]);
 int64_t fs_unlinkat(struct client *c, const uint64_t a[6]);
 int64_t fs_symlinkat(struct client *c, const uint64_t a[6]);
 int64_t fs_readlinkat(struct client *c, const uint64_t a[6]);
@@ -53,7 +54,7 @@ int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags
 int64_t fs_msync(uint64_t vnode_id, uint64_t start_page, uint64_t end_page);
 
 /* fs_attr.c */
-int64_t fs_ioctl(struct client *c, const uint64_t a[6]);
+int64_t fs_ioctl(struct client *c, const uint64_t a[6], uint32_t *owner);
 int64_t fs_statfs(struct client *c, const uint64_t a[6]);
 int64_t fs_fstatfs(struct client *c, const uint64_t a[6]);
 int64_t fs_utimensat(struct client *c, const uint64_t a[6]);

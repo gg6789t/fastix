@@ -31,7 +31,7 @@ int vnode_access(const struct vnode *v, const struct cred *cr, uint32_t mask)
     uint32_t bits = mode & 07u;
     if (cr->uid == v->uid) {
         bits = (mode >> 6) & 07u;
-    } else if (cr->gid == v->gid) {
+    } else if (cred_in_group(cr, v->gid)) {
         bits = (mode >> 3) & 07u;
     }
     return (bits & mask) == mask ? 0 : -FASTIX_EACCES;
@@ -43,6 +43,22 @@ int vnode_may_delete(const struct vnode *dir, const struct vnode *v, const struc
         return 0;
     }
     return -FASTIX_EPERM;
+}
+
+int vnode_clear_suid(struct vnode *v, const struct cred *cr)
+{
+    if (cr->uid == 0 || !vnode_is_reg(v)) {
+        return 0;
+    }
+    uint32_t drop = FASTIX_S_ISUID;
+    if ((v->mode & 0010u) != 0) {
+        drop |= FASTIX_S_ISGID;
+    }
+    if ((v->mode & drop) == 0) {
+        return 0;
+    }
+    v->mode &= ~drop;
+    return v->ops->setattr != NULL ? v->ops->setattr(v) : 0;
 }
 
 void vnode_stat(const struct vnode *v, struct fastix_stat *st)

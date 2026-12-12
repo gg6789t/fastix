@@ -118,6 +118,22 @@ static void t_fdcache(void)
     vmtest_report("musl_fdcache_direct_pipe_eventfd_vfork_self_heal_zero_leak", ok);
 }
 
+/* Runs libc_tty twice and checks procd, vfsd, and ttyd (active_ptys==0, waiters==0) leaks. */
+static void t_tty(void)
+{
+    static struct run r;
+    const char *want = "libc_tty: 60 checks, 0 failed\n";
+    bool ok = run_capture("/bin/libc_tty", &r) && expect(&r, want, 0);
+    struct vm_test_stats pbefore = vmtest_get_stats();
+    struct vfs_counts vbefore = v_counts();
+    ok &= run_capture("/bin/libc_tty", &r) && expect(&r, want, 0);
+    uint64_t more[FASTIX_CALL_MORE] = { 0 };
+    int64_t trc = fastix_tty(FASTIX_TTY_TEST_STATS, 0, NULL, more);
+    ok &= trc == 0 && more[0] == 0 && more[1] == 0;
+    ok &= v_same_counts(vbefore, v_counts()) && vmtest_same_stats(pbefore, vmtest_get_stats());
+    vmtest_report("musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak", ok);
+}
+
 void run_libc_tests(void)
 {
     t_program("musl_hello_printf_long_double_zero_leak", "/bin/libc_hello",
@@ -134,5 +150,8 @@ void run_libc_tests(void)
               "/bin/libc_sys5d", "libc_sys5d: 82 checks, 0 failed\n");
     t_program("musl_5f_flock_devshm_statvfs_rlimits_sigfork_zero_leak", "/bin/libc_5f",
               "libc_5f: 26 checks, 0 failed\n");
+    t_program("musl_groups_access_chown_setid_bits_zero_leak", "/bin/libc_groups",
+              "libc_groups: 29 checks, 0 failed\n");
     t_fdcache();
+    t_tty();
 }

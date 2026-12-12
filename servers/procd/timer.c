@@ -20,6 +20,7 @@
 #include "signal.h"
 #include "ticker.h"
 #include "timer.h"
+#include "ttylink.h"
 #include "vdso.h"
 
 #define TICKER_PERIOD_US 1000u /* 1 ms tick while any timer/sleeper is armed */
@@ -341,6 +342,7 @@ void timer_tick(void)
 {
     tick_sleepers();
     futex_tick();
+    ttylink_tick();
     for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
         struct proc *p = proc_table_at(i);
         if (p != NULL && !p->zombie) {

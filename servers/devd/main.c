@@ -48,6 +48,7 @@ static void fill_simple_spec(struct drv_spec *sp, const struct dtb_view *v, cons
     sp->mmio_size = (uint32_t)size;
     sp->bind_irq_ntfn = bind_irq;
     sp->grant_rtc_procd = rtc_procd;
+    sp->allow_cap_xfer = (kind == FASTIX_DRV_UART);
     if (dtb_node_irq(v, &n, 0, &irq) == 0) {
         sp->has_irq = true;
         sp->irq_num = irq.irq;

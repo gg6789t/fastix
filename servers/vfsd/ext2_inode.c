@@ -118,6 +118,12 @@ static int inode_decode(struct enode *e, uint32_t ino, const uint8_t *p)
     for (uint32_t i = 0; i < EXT2_NBLOCKS; i++) {
         e->block[i] = ld32(p + I_BLOCK + 4u * i);
     }
+    if (vnode_is_chr(v) || vnode_is_blk(v)) {
+        uint32_t d = e->block[0] != 0 ? e->block[0] : e->block[1];
+        uint32_t maj = e->block[0] != 0 ? (d >> 8) & 0xFFu : (d >> 8) & 0xFFFu;
+        uint32_t min = e->block[0] != 0 ? (d & 0xFFu) : ((d & 0xFFu) | ((d >> 12) & ~0xFFu));
+        v->rdev = fastix_makedev(maj, min);
+    }
     e->iblocks = ld32(p + I_BLOCKS);
     e->flags = ld32(p + I_FLAGS);
     e->file_acl = ld32(p + I_FILE_ACL);
@@ -248,6 +254,16 @@ static void inode_encode(struct enode *e, uint8_t *n)
     st16(n + I_LINKS, v->nlink);
     st32(n + I_BLOCKS, e->iblocks);
     st32(n + I_FLAGS, e->flags);
+    if (vnode_is_chr(v) || vnode_is_blk(v)) {
+        uint32_t maj = fastix_major(v->rdev), min = fastix_minor(v->rdev);
+        if (maj < 256u && min < 256u) {
+            e->block[0] = (maj << 8) | min;
+            e->block[1] = 0;
+        } else {
+            e->block[0] = 0;
+            e->block[1] = (min & 0xFFu) | ((maj & 0xFFFu) << 8) | ((min & ~0xFFu) << 12);
+        }
+    }
     for (uint32_t i = 0; i < EXT2_NBLOCKS; i++) {
         st32(n + I_BLOCK + 4u * i, e->block[i]);
     }

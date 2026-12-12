@@ -16,6 +16,7 @@
 #include <fastix/signal_abi.h>
 #include <fastix/sys_abi.h>
 #include <fastix/time_abi.h>
+#include <fastix/tty_proto.h>
 #include <fastix_sys/syscall.h>
 
 enum {
@@ -32,6 +33,8 @@ enum {
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/reboot.h>
+#include <sys/sysinfo.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -39,6 +42,7 @@ enum {
 #include <sys/syscall.h>
 #include <sys/times.h>
 #include <sys/utsname.h>
+#include <termios.h>
 #include <time.h>
 #include <ucontext.h>
 
@@ -106,9 +110,32 @@ _Static_assert(sizeof(struct statfs) == sizeof(struct fastix_statfs) &&
                "statfs ABI");
 _Static_assert(UTIME_NOW == FASTIX_UTIME_NOW && UTIME_OMIT == FASTIX_UTIME_OMIT, "UTIME_*");
 _Static_assert(TIOCGWINSZ == FASTIX_TIOCGWINSZ && TCGETS == FASTIX_TCGETS &&
+                   TCSETS == FASTIX_TCSETS && TCSETSW == FASTIX_TCSETSW &&
+                   TCSETSF == FASTIX_TCSETSF && TCSBRK == FASTIX_TCSBRK &&
+                   TCXONC == FASTIX_TCXONC && TCFLSH == FASTIX_TCFLSH &&
+                   TIOCSCTTY == FASTIX_TIOCSCTTY && TIOCGPGRP == FASTIX_TIOCGPGRP &&
+                   TIOCSPGRP == FASTIX_TIOCSPGRP && TIOCOUTQ == FASTIX_TIOCOUTQ &&
+                   TIOCSWINSZ == FASTIX_TIOCSWINSZ && TIOCNOTTY == FASTIX_TIOCNOTTY &&
+                   TIOCGSID == FASTIX_TIOCGSID && TIOCGPTN == FASTIX_TIOCGPTN &&
+                   TIOCSPTLCK == FASTIX_TIOCSPTLCK && TIOCGPTLCK == FASTIX_TIOCGPTLCK &&
                    FIONREAD == FASTIX_FIONREAD && FIONBIO == FASTIX_FIONBIO &&
                    FIONCLEX == FASTIX_FIONCLEX && FIOCLEX == FASTIX_FIOCLEX,
                "ioctl constants");
+_Static_assert(sizeof(struct termios) == sizeof(struct fastix_termios) &&
+                   offsetof(struct termios, c_cc) == offsetof(struct fastix_termios, c_cc) &&
+                   sizeof(struct winsize) == sizeof(struct fastix_winsize) &&
+                   VINTR == FASTIX_VINTR && VQUIT == FASTIX_VQUIT && VERASE == FASTIX_VERASE &&
+                   VKILL == FASTIX_VKILL && VEOF == FASTIX_VEOF && VTIME == FASTIX_VTIME &&
+                   VMIN == FASTIX_VMIN && VSUSP == FASTIX_VSUSP && VEOL == FASTIX_VEOL &&
+                   VWERASE == FASTIX_VWERASE && ISIG == FASTIX_ISIG && ICANON == FASTIX_ICANON &&
+                   ECHO == FASTIX_ECHO && ECHOE == FASTIX_ECHOE && ECHOK == FASTIX_ECHOK &&
+                   ECHONL == FASTIX_ECHONL && NOFLSH == FASTIX_NOFLSH && TOSTOP == FASTIX_TOSTOP &&
+                   ECHOCTL == FASTIX_ECHOCTL && OPOST == FASTIX_OPOST && ONLCR == FASTIX_ONLCR &&
+                   OCRNL == FASTIX_OCRNL && ONOCR == FASTIX_ONOCR && ONLRET == FASTIX_ONLRET &&
+                   TAB3 == FASTIX_TAB3 && ICRNL == FASTIX_ICRNL && IGNCR == FASTIX_IGNCR &&
+                   INLCR == FASTIX_INLCR && IXON == FASTIX_IXON && IXANY == FASTIX_IXANY &&
+                   IUTF8 == FASTIX_IUTF8,
+               "termios ABI");
 _Static_assert(GRND_NONBLOCK == FASTIX_GRND_NONBLOCK && GRND_RANDOM == FASTIX_GRND_RANDOM,
                "GRND_*");
 _Static_assert(MADV_NORMAL == FASTIX_MADV_NORMAL && MADV_RANDOM == FASTIX_MADV_RANDOM &&
@@ -128,6 +155,11 @@ _Static_assert(CLOCK_PROCESS_CPUTIME_ID == FASTIX_CLOCK_PROCESS_CPUTIME_ID &&
 _Static_assert(SCHED_OTHER == FASTIX_SCHED_OTHER && SCHED_FIFO == FASTIX_SCHED_FIFO &&
                    SCHED_RR == FASTIX_SCHED_RR,
                "SCHED_*");
+_Static_assert(RB_AUTOBOOT == FASTIX_RB_AUTOBOOT && RB_HALT_SYSTEM == FASTIX_RB_HALT_SYSTEM &&
+                   RB_POWER_OFF == FASTIX_RB_POWER_OFF,
+               "RB_*");
+_Static_assert(offsetof(struct sysinfo, mem_unit) == offsetof(struct fastix_sysinfo, mem_unit),
+               "struct sysinfo layout mismatch");
 
 /* Fastix number + 1 for each Linux SYS_* number (0 = no Fastix call). */
 #define MAP(name) [SYS_##name] = FASTIX_SYS_##name + 1

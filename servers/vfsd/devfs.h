@@ -21,4 +21,9 @@ LIBOS_MUST_CHECK int devfs_blk_io(struct vnode *v, struct blk_io *io);
 /* Fills `len` cryptographically random bytes for getrandom(2) (Rank 30 -> Rank 20). */
 int64_t devfs_getrandom(void *dst, size_t len, uint32_t flags);
 
+/* TTY/PTY integration with ttyd (Rank 40 -> Rank 30): active /dev/pts/N bitmap and stat helper. */
+void devfs_set_pts_mask(uint32_t mask);
+uint32_t devfs_tty_token(const struct vnode *v);
+void devfs_stat_tty_obj(uint32_t tty_obj, struct fastix_stat *st);
+
 #endif /* VFSD_DEVFS_H */

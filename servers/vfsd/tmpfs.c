@@ -315,13 +315,9 @@ static int t_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out)
     {
         struct tdirent *d = LIST_ENTRY(n, struct tdirent, link);
         if (d->cookie > cookie) {
-            uint32_t fmt = d->node->v.mode & FASTIX_S_IFMT;
-            uint8_t type = fmt == FASTIX_S_IFDIR   ? FASTIX_DT_DIR
-                           : fmt == FASTIX_S_IFLNK ? FASTIX_DT_LNK
-                                                   : FASTIX_DT_REG;
             *out = (struct dir_entry){ .ino = d->node->v.ino,
                                        .cookie = d->cookie,
-                                       .type = type,
+                                       .type = fastix_mode_to_dt(d->node->v.mode),
                                        .name = d->name,
                                        .len = d->len };
             return 1;

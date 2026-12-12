@@ -34,7 +34,7 @@
 
 static unsigned seed, step;
 static uint64_t rng;
-static const struct cred root_cred = { 0, 0 };
+static const struct cred root_cred = { .uid = 0, .gid = 0 };
 static struct vnode *top;   /* bottom of the DEPTH stack: relative walks start here */
 static struct vnode *fstop; /* the seed's tmpfs root: ".." stops here */
 static unsigned tag;

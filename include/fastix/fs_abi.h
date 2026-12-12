@@ -55,6 +55,7 @@
 #define FASTIX_S_IFBLK   0060000u
 #define FASTIX_S_IFREG   0100000u
 #define FASTIX_S_IFLNK   0120000u
+#define FASTIX_S_IFSOCK  0140000u
 #define FASTIX_S_ISUID   04000u
 #define FASTIX_S_ISGID   02000u
 #define FASTIX_S_ISVTX   01000u
@@ -68,11 +69,44 @@
 #define FASTIX_DT_BLK     6
 #define FASTIX_DT_REG     8
 #define FASTIX_DT_LNK     10
+#define FASTIX_DT_SOCK    12
+
+static inline uint8_t fastix_mode_to_dt(uint32_t mode)
+{
+    switch (mode & FASTIX_S_IFMT) {
+    case FASTIX_S_IFIFO:
+        return FASTIX_DT_FIFO;
+    case FASTIX_S_IFCHR:
+        return FASTIX_DT_CHR;
+    case FASTIX_S_IFDIR:
+        return FASTIX_DT_DIR;
+    case FASTIX_S_IFBLK:
+        return FASTIX_DT_BLK;
+    case FASTIX_S_IFREG:
+        return FASTIX_DT_REG;
+    case FASTIX_S_IFLNK:
+        return FASTIX_DT_LNK;
+    case FASTIX_S_IFSOCK:
+        return FASTIX_DT_SOCK;
+    default:
+        return FASTIX_DT_UNKNOWN;
+    }
+}
 
 static inline uint64_t fastix_makedev(uint32_t maj, uint32_t min)
 {
     return (((uint64_t)(maj & 0xFFFu) << 8) | (uint64_t)(min & 0xFFu)) |
            (((uint64_t)(maj & ~0xFFFu) << 32) | ((uint64_t)(min & ~0xFFu) << 12));
+}
+
+static inline uint32_t fastix_major(uint64_t dev)
+{
+    return (uint32_t)(((dev >> 8) & 0xFFFu) | ((dev >> 32) & ~0xFFFu));
+}
+
+static inline uint32_t fastix_minor(uint64_t dev)
+{
+    return (uint32_t)((dev & 0xFFu) | ((dev >> 12) & ~0xFFu));
 }
 
 struct fastix_stat {

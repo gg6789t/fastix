@@ -4,8 +4,10 @@
  */
 #include <fastix/abi.h>
 #include <fastix/cspace.h>
+#include <fastix/dev_proto.h>
 #include <fastix/errno.h>
 #include <fastix/mman.h>
+#include <fastix/tty_proto.h>
 #include <fastix_sys/sys.h>
 #include <libos/kprint.h>
 
@@ -191,11 +193,12 @@ static int64_t test_pcache_stats(void)
 }
 #endif
 
-static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], uint32_t *owner)
+static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], uint32_t *owner,
+                        uint32_t *extra)
 {
     /* clang-format off */ /* one line per syscall reads as a table */
     switch (label) {
-    case FASTIX_SYS_openat:     return fs_openat(c, a);
+    case FASTIX_SYS_openat:     return fs_openat(c, a, owner, extra);
     case FASTIX_SYS_close:      return sys_close(c, (int64_t)a[0]);
     case FASTIX_SYS_read:       return fs_read(c, a, owner);
     case FASTIX_SYS_write:      return fs_write(c, a, owner);
@@ -205,7 +208,7 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_dup:        return sys_dup(c, (int64_t)a[0]);
     case FASTIX_SYS_dup3:       return sys_dup3(c, (int64_t)a[0], (int64_t)a[1], a[2]);
     case FASTIX_SYS_fcntl:      return sys_fcntl(c, (int64_t)a[0], a[1], a[2]);
-    case FASTIX_SYS_ioctl:      return fs_ioctl(c, a);
+    case FASTIX_SYS_ioctl:      return fs_ioctl(c, a, owner);
     case FASTIX_SYS_fsync:      return fs_fsync(c, a);
     case FASTIX_SYS_fdatasync:  return fs_fsync(c, a);
     case FASTIX_SYS_sync:       return fs_sync();
@@ -224,6 +227,7 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     case FASTIX_SYS_utimensat:  return fs_utimensat(c, a);
     case FASTIX_SYS_faccessat:  return fs_faccessat(c, a);
     case FASTIX_SYS_mkdirat:    return fs_mkdirat(c, a);
+    case FASTIX_SYS_mknodat:    return fs_mknodat(c, a);
     case FASTIX_SYS_unlinkat:   return fs_unlinkat(c, a);
     case FASTIX_SYS_symlinkat:  return fs_symlinkat(c, a);
     case FASTIX_SYS_readlinkat: return fs_readlinkat(c, a);
@@ -244,7 +248,34 @@ static int64_t dispatch(struct client *c, uint64_t label, const uint64_t a[6], u
     /* clang-format on */
 }
 
-/* Answers one client call; returns the number of reply words (in the IPC buffer). */
+/* Handles downward calls from ttyd (Rank 40 -> Rank 30). */
+static unsigned handle_ttyd(seL4_MessageInfo_t info, const uint64_t a[6])
+{
+    switch (seL4_MessageInfo_get_label(info)) {
+    case FASTIX_VFS_TTYD_INSTALL:
+        seL4_SetMR(0, (uint64_t)client_ttyd_install((uint32_t)a[0], (uint32_t)a[1], (uint32_t)a[2],
+                                                    (uint32_t)a[3]));
+        return 1;
+    case FASTIX_VFS_TTYD_POLL_REL: {
+        uint32_t out[4];
+        unsigned n = client_ttyd_poll_rel(out);
+        seL4_SetMR(0, n);
+        for (unsigned i = 0; i < n; i++) {
+            seL4_SetMR((int)(1u + i), out[i]);
+        }
+        return 1u + n;
+    }
+    case FASTIX_VFS_TTYD_PTS_MASK:
+        devfs_set_pts_mask((uint32_t)a[0]);
+        seL4_SetMR(0, 0);
+        return 1;
+    default:
+        seL4_SetMR(0, (uint64_t)(int64_t)-FASTIX_ENOSYS);
+        return 1;
+    }
+}
+
+/* Answers one client (or ttyd) call; returns the number of reply words (in the IPC buffer). */
 static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
 {
     uint64_t a[6] = { 0 };
@@ -252,11 +283,15 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     for (unsigned i = 0; i < n && i < 6; i++) {
         a[i] = seL4_GetMR((int)i);
     }
+    if (fastix_badge_type(badge) == FASTIX_BADGE_SERVER &&
+        fastix_badge_pid(badge) == FASTIX_SRVID_TTYD) {
+        return handle_ttyd(info, a);
+    }
     struct client *c = client_from_badge(badge);
-    uint32_t owner = 0;
+    uint32_t owner = 0, extra = 0;
     current_caller_pid = c != NULL ? c->pid : 0;
-    int64_t r =
-        c != NULL ? dispatch(c, seL4_MessageInfo_get_label(info), a, &owner) : -FASTIX_ESRCH;
+    int64_t r = c != NULL ? dispatch(c, seL4_MessageInfo_get_label(info), a, &owner, &extra)
+                          : -FASTIX_ESRCH;
     current_caller_pid = 0;
     seL4_SetMR(0, (uint64_t)r);
     if (r == -FASTIX_ESTALEFD) {
@@ -264,6 +299,10 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
         vfs_stale_replies++;
 #endif
         seL4_SetMR(1, owner);
+        if (extra != 0) {
+            seL4_SetMR(2, extra);
+            return 3;
+        }
         return 2;
     }
 #ifdef FASTIX_TEST_HOOKS
@@ -280,7 +319,7 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
 static int mount_boot_fs(struct vnode *root, const char *name, size_t nlen, uint32_t mode,
                          struct vnode *fs_root, const char *fstype)
 {
-    struct cred root_cred = { 0, 0 };
+    struct cred root_cred = { .uid = 0, .gid = 0 };
     struct vnode *dir = NULL;
     int err = root->ops->lookup(root, name, nlen, &dir);
     if (err == -FASTIX_ENOENT) {
@@ -348,7 +387,7 @@ static int setup(void)
     ext2_module_init();
     devfs_module_init();
     procfs_module_init();
-    struct cred root_cred = { 0, 0 };
+    struct cred root_cred = { .uid = 0, .gid = 0 };
     struct vnode *root;
     struct mount *m;
     int err = tmpfs_new(ROOT_FS_BYTES, 0755u, &root_cred, &root);

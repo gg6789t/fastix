@@ -1,0 +1,4 @@
+# Fastix static filesystem table
+proc    /proc       procfs  defaults    0 0
+dev     /dev        devfs   defaults    0 0
+tmpfs   /dev/shm    tmpfs   defaults    0 0

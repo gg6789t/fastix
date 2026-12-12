@@ -27,6 +27,7 @@
 #include "server.h"
 #include "signal.h"
 #include "timer.h"
+#include "ttylink.h"
 #include "vdso.h"
 #include "vfslink.h"
 #include "vmspace.h"
@@ -127,6 +128,9 @@ static const char *setup(const seL4_BootInfo *bi)
     if (vfslink_init() != 0) {
         return "vfsd link";
     }
+    if (ttylink_init() != 0) {
+        return "ttyd link";
+    }
     if (vdso_init() != 0) {
         return "VDSO page";
     }
@@ -155,7 +159,8 @@ static const char *start_init(void)
     struct proc *init;
     int err = proc_spawn(&la, 0, &init);
     if (err == 0) {
-        proc_set_exec_meta(init, "/bin/vmtest", argv);
+        const char *exe = img->name[0] == 'i' ? "/sbin/init" : "/bin/vmtest";
+        proc_set_exec_meta(init, exe, argv);
     }
     return err == 0 ? NULL : "spawning PID 1";
 }
@@ -182,6 +187,9 @@ _Noreturn void procd_main(seL4_BootInfo *bi)
     }
     if (problem == NULL) {
         problem = vfslink_start() == 0 ? NULL : "spawning vfsd";
+    }
+    if (problem == NULL) {
+        problem = ttylink_start() == 0 ? NULL : "spawning ttyd";
     }
     if (problem == NULL) {
         server_run();

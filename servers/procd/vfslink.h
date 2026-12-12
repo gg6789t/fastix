@@ -24,6 +24,9 @@ LIBOS_MUST_CHECK int vfslink_init(void);
 /* Spawns vfsd from its embedded image. Processes created earlier wait until vfsd runs. */
 LIBOS_MUST_CHECK int vfslink_start(void);
 
+/* vfsd's service endpoint cap (minted to Rank 40 servers such as ttyd). */
+seL4_CPtr vfslink_service_ep(void);
+
 /*
  * Registers new process `p` with vfsd, copying the FDs of `parent` (NULL = empty table;
  * `cloexec`: leave out FD_CLOEXEC descriptors, as posix_spawn's exec does). p's main thread

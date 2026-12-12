@@ -47,6 +47,15 @@ int images_init(void)
             return err;
         }
     }
+    struct cpio_entry init_e;
+    if (cpio_find(fastix_image_initramfs_start, initramfs_bytes, "/sbin/init", &init_e) == 0) {
+        boot_images[0] = (struct image){
+            .name = "init",
+            .start = init_e.data,
+            .end = init_e.data + init_e.size,
+        };
+        return 0;
+    }
     for (size_t i = 0; i < sizeof(boot_image_specs) / sizeof(boot_image_specs[0]); i++) {
         struct cpio_entry e;
         int err =

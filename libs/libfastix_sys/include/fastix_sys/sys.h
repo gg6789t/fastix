@@ -16,6 +16,7 @@
 #include <fastix/errno.h>
 #include <fastix/vdso.h>
 #include <fastix/signal_abi.h>
+#include <fastix/tty_proto.h>
 #include <fastix/vfs_proto.h>
 #include <fastix/vspace.h>
 #include <sel4/sel4.h>
@@ -195,6 +196,12 @@ static inline int64_t fastix_vfs(uint64_t nr, unsigned nargs, const uint64_t *ar
     return fastix_call_ep(fastix_cptr_l1(FASTIX_CAP_VFSD_EP), nr, nargs, args, more);
 }
 
+static inline int64_t fastix_tty(uint64_t nr, unsigned nargs, const uint64_t *args,
+                                 uint64_t more[FASTIX_CALL_MORE])
+{
+    return fastix_call_ep(fastix_cptr_l1(FASTIX_CAP_TTYD_EP), nr, nargs, args, more);
+}
+
 static inline int64_t fastix_vfs1(uint64_t nr, uint64_t a0)
 {
     uint64_t a[1] = { a0 };
@@ -259,16 +266,16 @@ static inline void fastix_win_leave(void)
 
 /*
  * read(2)/write(2) at vfsd, copying through the I/O window (at most one window per call). Sets
- * *procd_fd, without calling procd, when vfsd answers that procd owns the FD (pipes, eventfds).
+ * *owner_out to the real owner when vfsd answers -FASTIX_ESTALEFD (procd or ttyd), else 0.
  */
 static inline int64_t fastix_fd_try_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len,
-                                       int *procd_fd)
+                                       uint32_t *owner_out)
 {
     uint64_t more[FASTIX_CALL_MORE];
     uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
     void *win = fastix_iowin();
     fastix_win_enter();
-    if (nr == FASTIX_SYS_write) {
+    if (nr == FASTIX_SYS_write && n > 0) {
         __builtin_memcpy(win, buf, (size_t)n);
     }
     uint64_t a[3] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)win, n };
@@ -277,20 +284,55 @@ static inline int64_t fastix_fd_try_rw(uint64_t nr, int32_t fd, void *buf, uint6
         __builtin_memcpy(buf, win, (size_t)r);
     }
     fastix_win_leave();
-    *procd_fd = r == -FASTIX_ESTALEFD && more[0] == FASTIX_OWNER_PROCD;
+    *owner_out = r == -FASTIX_ESTALEFD ? (uint32_t)more[0] : 0u;
     return r;
 }
 
+/* read(2)/write(2) at ttyd through the I/O window, looping transparently on wake retries. */
+static inline int64_t fastix_tty_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len,
+                                    uint32_t *stale_owner)
+{
+    uint64_t more[FASTIX_CALL_MORE];
+    uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
+    void *win = fastix_iowin();
+    uint64_t timed = 0;
+    uint64_t tid = (uint64_t)fastix_tid_slot() + 1u;
+    for (;;) {
+        fastix_win_enter();
+        if (nr == FASTIX_SYS_write && n > 0) {
+            __builtin_memcpy(win, buf, (size_t)n);
+        }
+        uint64_t a[5] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)win, n, timed, tid };
+        int64_t r = fastix_tty(nr, 5, a, more);
+        if (nr == FASTIX_SYS_read && r > 0) {
+            __builtin_memcpy(buf, win, (size_t)r);
+        }
+        fastix_win_leave();
+        if (r == -FASTIX_EAGAIN &&
+            (more[0] == FASTIX_TTY_RETRY || more[0] == FASTIX_TTY_RETRY_TIMED)) {
+            timed = more[0] == FASTIX_TTY_RETRY_TIMED ? 1u : 0u;
+            continue;
+        }
+        if (stale_owner != NULL) {
+            *stale_owner = r == -FASTIX_ESTALEFD ? (uint32_t)more[0] : 0u;
+        }
+        return r;
+    }
+}
+
 /*
- * read(2)/write(2) for standalone callers (vmtest): vfsd first, retrying at procd on -ESTALEFD.
+ * read(2)/write(2) for standalone callers (vmtest): vfsd first, retrying at procd/ttyd on -ESTALEFD.
  * musl programs use libfastix_sys's cached sys_fd_rw/fastix_syscall_cp_prep to skip the detour.
  */
 static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len)
 {
-    int procd_fd = 0;
-    int64_t r = fastix_fd_try_rw(nr, fd, buf, len, &procd_fd);
-    if (procd_fd) {
+    uint32_t owner = 0;
+    int64_t r = fastix_fd_try_rw(nr, fd, buf, len, &owner);
+    if (owner == FASTIX_OWNER_PROCD) {
         return fastix_sys3(nr, (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)buf, len);
+    }
+    if (owner == FASTIX_OWNER_TTYD) {
+        return fastix_tty_rw(nr, fd, buf, len, NULL);
     }
     return r;
 }

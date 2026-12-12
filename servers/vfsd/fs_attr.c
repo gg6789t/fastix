@@ -17,14 +17,15 @@
 
 /* ---- ioctl ---- */
 
-int64_t fs_ioctl(struct client *c, const uint64_t a[6])
+int64_t fs_ioctl(struct client *c, const uint64_t a[6], uint32_t *owner)
 {
     int64_t fd = (int64_t)a[0];
+    uint64_t req = (uint32_t)a[1];
     struct ofd *o = fd_get(c, fd);
     if (o == NULL) {
         return -FASTIX_EBADF;
     }
-    switch (a[1]) {
+    switch (req) {
     case FASTIX_FIOCLEX:
         return sys_fcntl(c, fd, FASTIX_F_SETFD, FASTIX_FD_CLOEXEC);
     case FASTIX_FIONCLEX:
@@ -37,7 +38,14 @@ int64_t fs_ioctl(struct client *c, const uint64_t a[6])
         uint32_t fl = *vp != 0 ? (o->flags | FASTIX_O_NONBLOCK) : (o->flags & ~FASTIX_O_NONBLOCK);
         return sys_fcntl(c, fd, FASTIX_F_SETFL, fl);
     }
-    case FASTIX_FIONREAD: {
+    default:
+        break;
+    }
+    if (o->owner == FASTIX_OWNER_TTYD) {
+        *owner = FASTIX_OWNER_TTYD;
+        return -FASTIX_ESTALEFD;
+    }
+    if (req == FASTIX_FIONREAD) {
         int32_t *out = uptr(c->slot, a[2], sizeof(*out));
         if (out == NULL) {
             return -FASTIX_EFAULT;
@@ -49,9 +57,7 @@ int64_t fs_ioctl(struct client *c, const uint64_t a[6])
         *out = rem > INT32_MAX ? INT32_MAX : (int32_t)rem;
         return 0;
     }
-    default:
-        return -FASTIX_ENOTTY;
-    }
+    return -FASTIX_ENOTTY;
 }
 
 /* ---- statfs / fstatfs ---- */
@@ -116,7 +122,7 @@ int64_t fs_fstatfs(struct client *c, const uint64_t a[6])
     }
     if (o->owner != FASTIX_OWNER_VFSD) {
         memset(st, 0, sizeof(*st));
-        st->f_type = FASTIX_PIPEFS_MAGIC;
+        st->f_type = o->owner == FASTIX_OWNER_TTYD ? FASTIX_DEVFS_MAGIC : FASTIX_PIPEFS_MAGIC;
         st->f_bsize = FASTIX_PAGE_SIZE;
         st->f_frsize = FASTIX_PAGE_SIZE;
         st->f_namelen = FASTIX_NAME_MAX;
@@ -221,7 +227,7 @@ static int64_t chown_vnode(struct vnode *v, const struct cred *cr, uint32_t uid,
         if (uid != UINT32_MAX && uid != v->uid) {
             return -FASTIX_EPERM;
         }
-        if (gid != UINT32_MAX && gid != v->gid && (cr->uid != v->uid || gid != cr->gid)) {
+        if (gid != UINT32_MAX && gid != v->gid && (cr->uid != v->uid || !cred_in_group(cr, gid))) {
             return -FASTIX_EPERM;
         }
     }

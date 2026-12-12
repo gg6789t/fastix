@@ -5,6 +5,7 @@
 #include <libos/hashtab.h>
 #include <libos/mem.h>
 
+#include "devfs.h"
 #include "fsops.h"
 #include "pcache.h"
 #include "vfsd.h"
@@ -47,8 +48,8 @@ static int64_t do_read(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t b
     return dst != NULL ? v->ops->read(v, off, dst, len) : -FASTIX_EFAULT;
 }
 
-static int64_t do_write(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t buf_u, uint64_t len,
-                        uint64_t off)
+static int64_t do_write(const struct client *c, struct ofd *o, struct vnode *v, uint64_t buf_u,
+                        uint64_t len, uint64_t off)
 {
     if ((o->flags & FASTIX_O_ACCMODE) == FASTIX_O_RDONLY) {
         return -FASTIX_EBADF;
@@ -56,8 +57,12 @@ static int64_t do_write(struct ofd *o, struct vnode *v, uint32_t slot, uint64_t 
     if (len == 0) {
         return 0;
     }
-    const void *src = uptr(slot, buf_u, len);
-    return src != NULL ? v->ops->write(v, off, src, len) : -FASTIX_EFAULT;
+    const void *src = uptr(c->slot, buf_u, len);
+    if (src == NULL) {
+        return -FASTIX_EFAULT;
+    }
+    int err = client_clear_suid(c, v);
+    return err != 0 ? err : v->ops->write(v, off, src, len);
 }
 
 int64_t fs_read(struct client *c, const uint64_t a[6], uint32_t *owner)
@@ -90,7 +95,7 @@ int64_t fs_write(struct client *c, const uint64_t a[6], uint32_t *owner)
     if ((o->flags & FASTIX_O_APPEND) && vnode_is_reg(o->v)) {
         o->pos = (uint64_t)o->v->size; /* atomic: vfsd handles one call at a time */
     }
-    int64_t n = do_write(o, o->v, c->slot, a[1], a[2], o->pos);
+    int64_t n = do_write(c, o, o->v, a[1], a[2], o->pos);
     if (n > 0) {
         o->pos += (uint64_t)n;
     }
@@ -116,7 +121,7 @@ int64_t fs_pwrite64(struct client *c, const uint64_t a[6])
     if (v == NULL) {
         return err;
     }
-    return (int64_t)a[3] < 0 ? -FASTIX_EINVAL : do_write(o, v, c->slot, a[1], a[2], a[3]);
+    return (int64_t)a[3] < 0 ? -FASTIX_EINVAL : do_write(c, o, v, a[1], a[2], a[3]);
 }
 
 int64_t fs_lseek(struct client *c, const uint64_t a[6])
@@ -159,6 +164,10 @@ void fs_stat_ofd(const struct ofd *o, struct fastix_stat *st)
 {
     if (o->owner == FASTIX_OWNER_VFSD) {
         vnode_stat(o->v, st);
+        return;
+    }
+    if (o->owner == FASTIX_OWNER_TTYD) {
+        devfs_stat_tty_obj(o->obj, st);
         return;
     }
     memset(st, 0, sizeof(*st));
@@ -228,7 +237,8 @@ int64_t fs_ftruncate(struct client *c, const uint64_t a[6])
         (o->flags & FASTIX_O_ACCMODE) == FASTIX_O_RDONLY) {
         return -FASTIX_EINVAL;
     }
-    return o->v->ops->truncate(o->v, a[1]);
+    int err = client_clear_suid(c, o->v);
+    return err != 0 ? err : o->v->ops->truncate(o->v, a[1]);
 }
 
 int64_t fs_chmod_vnode(struct vnode *v, const struct cred *cr, uint64_t mode)
@@ -237,7 +247,7 @@ int64_t fs_chmod_vnode(struct vnode *v, const struct cred *cr, uint64_t mode)
         return -FASTIX_EPERM;
     }
     uint32_t m = (uint32_t)mode & FASTIX_S_IALLUGO;
-    if (cr->uid != 0 && cr->gid != v->gid) {
+    if (cr->uid != 0 && !cred_in_group(cr, v->gid)) {
         m &= ~FASTIX_S_ISGID; /* only group members may set set-group-ID */
     }
     v->mode = (v->mode & FASTIX_S_IFMT) | m;

@@ -5,7 +5,7 @@ file descriptions, the mount table, the path walker, the unified page cache (`pc
 `tmpfs` (populated from `initramfs.cpio`), `devfs` (`/dev`), `procfs` (`/proc`), and the `ext2`
 disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
 `docs/adr/0004-initramfs-and-exec.md`, `docs/adr/0005-page-cache-and-blk-dma.md`,
-`docs/adr/0006-ext2.md`.
+`docs/adr/0006-ext2.md`, `docs/adr/0013-ttyd.md`.
 
 - **How it runs:** `procd` starts it as a system process (PID 2) with `initramfs.cpio` mapped
   read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 128 MB page-cache window at
@@ -15,15 +15,19 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
 - **Client calls** (label = `FASTIX_SYS_*`, Linux argument order, pointers must point into
   the caller's I/O window): `openat`, `close`, `read`, `write`, `pread64`, `pwrite64`, `lseek`,
   `dup`, `dup3`, `fcntl` (`DUPFD`, `GETFD/SETFD`, `GETFL/SETFL`, `F_GETLK/F_SETLK/F_SETLKW`),
-  `ioctl` (`FIOCLEX`/`FIONCLEX`/
-  `FIONBIO`/`FIONREAD`; `-ENOTTY` for TTY requests until Phase 6), `fsync`, `fdatasync`, `sync`,
+  `ioctl` (`FIOCLEX`/`FIONCLEX`/`FIONBIO`/`FIONREAD`; TTY-owned FDs return `-FASTIX_ESTALEFD` with
+  `FASTIX_OWNER_TTYD`), `fsync`, `fdatasync`, `sync`,
   `syncfs`, `fstat`, `newfstatat`, `statfs`, `fstatfs`, `getdents64`, `ftruncate`, `truncate`,
   `fchmod`, `fchmodat`, `fchown`, `fchownat`, `utimensat` (incl. `futimens`), `faccessat`,
-  `mkdirat`, `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2` (`RENAME_NOREPLACE`),
+  `mkdirat`, `mknodat` (`S_IFREG`/`S_IFIFO`/`S_IFCHR`/`S_IFBLK`/`S_IFSOCK` on `tmpfs` and `ext2`),
+  `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2` (`RENAME_NOREPLACE`),
   `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`, `ext2` from a block
   device such as `/dev/vda`; root only), and `getrandom` (ChaCha20 CSPRNG seeded from `virtio_rng`).
-  `read`/`write` on a pipe or eventfd answer `-FASTIX_ESTALEFD` with `MR1` = owner, and the caller
-  retries at `procd`.
+  `read`/`write`/`ioctl` on a `procd` or `ttyd` FD answer `-FASTIX_ESTALEFD` with `MR1` = owner,
+  and the caller retries at that server. Non-root `write`/`pwrite`/`writev`/`truncate`/`ftruncate`/`O_TRUNC`
+  clear `S_ISUID`/`S_ISGID`; permission/`chown`/`chmod` checks honor supplementary groups from `procinfo`.
+- **From ttyd (Rank 40 → Rank 30):** `FASTIX_VFS_TTYD_INSTALL`, `FASTIX_VFS_TTYD_POLL_REL`, and
+  `FASTIX_VFS_TTYD_PTS_MASK` (updates dynamic `/dev/pts/0..31` entries in `devfs`).
 - **From procd:** work items `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`, `MMAP_OPEN`,
   `MMAP_CLOSE`, `MMAP_FAULT`, and `MSYNC`, pulled with `FASTIX_SRV_VFS_WORK` when `procd` signals.
 - **Downward calls:** to `procd` (Rank 10) for `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`,

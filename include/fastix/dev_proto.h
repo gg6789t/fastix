@@ -84,6 +84,7 @@
 #define FASTIX_SRVID_DEVD 1
 #define FASTIX_SRVID_RTC  2
 #define FASTIX_SRVID_VFSD 3
+#define FASTIX_SRVID_TTYD 4
 
 /* devd client IPC labels (Rank 50/30 -> Rank 20). */
 #define DEVD_OP_INFO 0x100 /* -> MR1=drv_count, MR2=free_bytes, MR3=slots_used, MR4=dtb_size */
@@ -91,9 +92,10 @@
     0x101 /* MR0=drv_kind -> MR1=running, MR2=restarts, MR3=mmio_paddr, MR4=irq */
 
 /* uart_pl011 driver IPC labels. */
-#define UART_OP_WRITE 0x200 /* MR0=len(<=48), MR1..MR6=bytes -> MR0=written */
-#define UART_OP_READ  0x201 /* MR0=max_len(<=48) -> MR0=nread, MR1..MR6=bytes */
-#define UART_OP_INFO  0x202 /* -> MR1=mmio_paddr, MR2=irq, MR3=tx_bytes, MR4=rx_irqs */
+#define UART_OP_WRITE    0x200 /* MR0=len(<=48), MR1..MR6=bytes -> MR0=written */
+#define UART_OP_READ     0x201 /* MR0=max_len(<=48) -> MR0=nread, MR1..MR6=bytes */
+#define UART_OP_INFO     0x202 /* -> MR1=mmio_paddr, MR2=irq, MR3=tx_bytes, MR4=rx_irqs */
+#define UART_OP_SET_NTFN 0x203 /* extraCap0=badged wake ntfn for async RX notify -> MR0=0 */
 
 /* rtc_pl031 driver IPC labels. */
 #define RTC_OP_READ 0x210 /* -> MR0=0, MR1=epoch_sec */

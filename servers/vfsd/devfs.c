@@ -9,6 +9,7 @@
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
 #include <fastix/sys_abi.h>
+#include <fastix/tty_proto.h>
 #include <fastix_sys/sys.h>
 #include <libos/mem.h>
 #include <sel4/sel4.h>
@@ -28,10 +29,13 @@ enum dev_kind {
     DEV_RANDOM,
     DEV_URANDOM,
     DEV_CONSOLE,
+    DEV_TTY,
+    DEV_PTMX,
     DEV_VDA,
     DEV_PTS,
     DEV_SHM,
-    DEV_COUNT
+    DEV_COUNT,
+    DEV_PTS_SLAVE
 };
 
 struct dev_spec {
@@ -51,15 +55,23 @@ static const struct dev_spec dev_specs[DEV_COUNT] = {
     [DEV_RANDOM]  = { "random",  6, FASTIX_S_IFCHR | 0666u,   1, 8, FASTIX_DT_CHR },
     [DEV_URANDOM] = { "urandom", 7, FASTIX_S_IFCHR | 0666u,   1, 9, FASTIX_DT_CHR },
     [DEV_CONSOLE] = { "console", 7, FASTIX_S_IFCHR | 0620u,   5, 1, FASTIX_DT_CHR },
+    [DEV_TTY]     = { "tty",     3, FASTIX_S_IFCHR | 0666u,   5, 0, FASTIX_DT_CHR },
+    [DEV_PTMX]    = { "ptmx",    4, FASTIX_S_IFCHR | 0666u,   5, 2, FASTIX_DT_CHR },
     [DEV_VDA]     = { "vda",     3, FASTIX_S_IFBLK | 0660u, 254, 0, FASTIX_DT_BLK },
     [DEV_PTS]     = { "pts",     3, FASTIX_S_IFDIR | 0755u,   0, 0, FASTIX_DT_DIR },
     [DEV_SHM]     = { "shm",     3, FASTIX_S_IFDIR | 01777u,  0, 0, FASTIX_DT_DIR },
+};
+
+static const char *const pts_names[FASTIX_MAX_PTYS] = {
+    "0",  "1",  "2",  "3",  "4",  "5",  "6",  "7",  "8",  "9",  "10", "11", "12", "13", "14", "15",
+    "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
 };
 /* clang-format on */
 
 struct dev_node {
     struct vnode v;
     enum dev_kind kind;
+    uint32_t pts_idx;
     struct devfs_inst *fs;
 };
 
@@ -70,6 +82,9 @@ struct devfs_inst {
 static struct slab_cache devfs_cache;
 static const struct vnode_ops devfs_ops;
 static bool drv_have[FASTIX_DRV_COUNT];
+static struct devfs_inst *primary_devfs;
+static struct dev_node pts_nodes[FASTIX_MAX_PTYS];
+static uint32_t pts_active_mask;
 
 /* ChaCha20 CSPRNG state for /dev/urandom, seeded from virtio_rng on first read. */
 static uint32_t rng_key[8];
@@ -166,24 +181,10 @@ static void qr(uint32_t s[16], unsigned a, unsigned b, unsigned c, unsigned d)
 
 static void chacha20_block(uint8_t out[64])
 {
-    uint32_t init[16] = {
-        0x61707865u,
-        0x3320646eu,
-        0x79622d32u,
-        0x6b206574u,
-        rng_key[0],
-        rng_key[1],
-        rng_key[2],
-        rng_key[3],
-        rng_key[4],
-        rng_key[5],
-        rng_key[6],
-        rng_key[7],
-        (uint32_t)rng_counter,
-        (uint32_t)(rng_counter >> 32),
-        0,
-        0,
-    };
+    uint32_t init[16] = { 0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u };
+    memcpy(&init[4], rng_key, sizeof(rng_key));
+    init[12] = (uint32_t)rng_counter;
+    init[13] = (uint32_t)(rng_counter >> 32);
     rng_counter++;
     uint32_t s[16];
     memcpy(s, init, sizeof(s));
@@ -252,67 +253,61 @@ int64_t devfs_getrandom(void *dst, size_t len, uint32_t flags)
     return urandom_read((uint8_t *)dst, len);
 }
 
-/* ---- uart_pl011 (/dev/console) ---- */
+/* ---- TTY/PTY devfs hooks (owned by ttyd, Rank 40) ---- */
 
-static int64_t console_write(const uint8_t *src, size_t len)
+void devfs_set_pts_mask(uint32_t mask)
 {
-    int err = ensure_drv(FASTIX_DRV_UART);
-    if (err != 0) {
-        return err;
-    }
-    size_t done = 0;
-    while (done < len) {
-        size_t chunk = len - done;
-        if (chunk > FASTIX_IPC_INLINE_DATA_MAX) {
-            chunk = FASTIX_IPC_INLINE_DATA_MAX;
-        }
-        uint64_t words[6] = { 0 };
-        memcpy(words, src + done, chunk);
-        size_t nw = (chunk + 7u) / 8u;
-        seL4_SetMR(0, chunk);
-        for (size_t i = 0; i < nw; i++) {
-            seL4_SetMR((int)(1u + i), words[i]);
-        }
-        (void)seL4_Call(drv_cptr(FASTIX_DRV_UART),
-                        seL4_MessageInfo_new(UART_OP_WRITE, 0, 0, (seL4_Word)(1u + nw)));
-        int64_t rc = (int64_t)seL4_GetMR(0);
-        if (rc < 0) {
-            return done > 0 ? (int64_t)done : rc;
-        }
-        done += (size_t)rc;
-        if ((size_t)rc < chunk) {
-            break;
-        }
-    }
-    return (int64_t)done;
+    pts_active_mask = mask;
 }
 
-static int64_t console_read(uint8_t *dst, size_t len)
+uint32_t devfs_tty_token(const struct vnode *v)
 {
-    int err = ensure_drv(FASTIX_DRV_UART);
-    if (err != 0) {
-        return err;
+    if (v == NULL || v->ops != &devfs_ops) {
+        return 0;
     }
-    size_t chunk = len < FASTIX_IPC_INLINE_DATA_MAX ? len : FASTIX_IPC_INLINE_DATA_MAX;
-    seL4_SetMR(0, chunk);
-    seL4_MessageInfo_t r =
-        seL4_Call(drv_cptr(FASTIX_DRV_UART), seL4_MessageInfo_new(UART_OP_READ, 0, 0, 1));
-    int64_t rc = (int64_t)seL4_GetMR(0);
-    if (rc <= 0) {
-        return rc;
+    const struct dev_node *dn = (const struct dev_node *)(const void *)v;
+    if (dn->kind == DEV_CONSOLE) {
+        return FASTIX_TTYDEV_CONSOLE;
     }
-    size_t got = (size_t)rc;
-    size_t nw = (got + 7u) / 8u;
-    if (seL4_MessageInfo_get_length(r) < 1u + nw) {
-        return -FASTIX_EIO;
+    if (dn->kind == DEV_TTY) {
+        return FASTIX_TTYDEV_CTTY;
     }
-    uint8_t tmp[FASTIX_IPC_INLINE_DATA_MAX];
-    for (size_t i = 0; i < nw; i++) {
-        uint64_t w = seL4_GetMR((int)(1u + i));
-        memcpy(tmp + i * 8u, &w, 8u);
+    if (dn->kind == DEV_PTMX) {
+        return FASTIX_TTYDEV_PTMX;
     }
-    memcpy(dst, tmp, got);
-    return (int64_t)got;
+    if (dn->kind == DEV_PTS_SLAVE) {
+        return FASTIX_TTYDEV_PTS_BASE + dn->pts_idx;
+    }
+    return 0;
+}
+
+void devfs_stat_tty_obj(uint32_t tty_obj, struct fastix_stat *st)
+{
+    uint32_t slot = fastix_tty_obj_slot(tty_obj);
+    struct vnode *v = NULL;
+    if (primary_devfs != NULL) {
+        if (slot == FASTIX_TTY_SLOT_CONSOLE) {
+            v = &primary_devfs->nodes[DEV_CONSOLE].v;
+        } else if (slot >= 2u && (slot & 1u) == 0u) {
+            v = &primary_devfs->nodes[DEV_PTMX].v;
+        } else if (slot >= 3u && (slot & 1u) == 1u) {
+            uint32_t idx = (slot - 3u) / 2u;
+            if (idx < FASTIX_MAX_PTYS) {
+                v = &pts_nodes[idx].v;
+            }
+        }
+        if (v != NULL) {
+            if (v->mnt == NULL) {
+                v->mnt = primary_devfs->nodes[DEV_ROOT].v.mnt;
+            }
+            vnode_stat(v, st);
+            return;
+        }
+    }
+    memset(st, 0, sizeof(*st));
+    st->st_mode = FASTIX_S_IFCHR | 0620u;
+    st->st_nlink = 1;
+    st->st_blksize = FASTIX_PAGE_SIZE;
 }
 
 /* ---- virtio_blk (/dev/vda, backed by unified page cache + direct DMA) ---- */
@@ -472,9 +467,35 @@ static int64_t vda_write(struct vnode *v, uint64_t off, const uint8_t *src, size
 
 /* ---- vnode_ops ---- */
 
+static int parse_pts_idx(const char *name, size_t len)
+{
+    if (len == 0 || len > 2u || (len == 2u && name[0] == '0')) {
+        return -1;
+    }
+    uint32_t v = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (name[i] < '0' || name[i] > '9') {
+            return -1;
+        }
+        v = v * 10u + (uint32_t)(name[i] - '0');
+    }
+    return v < FASTIX_MAX_PTYS ? (int)v : -1;
+}
+
 static int d_lookup(struct vnode *dir, const char *name, size_t len, struct vnode **out)
 {
     struct dev_node *dn = D(dir);
+    if (dn->kind == DEV_PTS) {
+        int idx = parse_pts_idx(name, len);
+        if (idx < 0 || (pts_active_mask & (1u << (uint32_t)idx)) == 0) {
+            return -FASTIX_ENOENT;
+        }
+        struct vnode *v = &pts_nodes[idx].v;
+        v->mnt = dir->mnt;
+        vnode_get(v);
+        *out = v;
+        return 0;
+    }
     if (dn->kind != DEV_ROOT) {
         return -FASTIX_ENOENT;
     }
@@ -556,7 +577,11 @@ static int d_dir_name(struct vnode *dir, const char **name, size_t *len)
 
 static bool d_dir_empty(struct vnode *dir)
 {
-    return D(dir)->kind != DEV_ROOT;
+    enum dev_kind k = D(dir)->kind;
+    if (k == DEV_PTS) {
+        return pts_active_mask == 0;
+    }
+    return k != DEV_ROOT;
 }
 
 static int64_t d_read(struct vnode *v, uint64_t off, void *buf, size_t len)
@@ -572,8 +597,6 @@ static int64_t d_read(struct vnode *v, uint64_t off, void *buf, size_t len)
         return rng_hw_read(buf, len);
     case DEV_URANDOM:
         return urandom_read(buf, len);
-    case DEV_CONSOLE:
-        return console_read(buf, len);
     case DEV_VDA:
         return vda_read(v, off, buf, len);
     default:
@@ -593,8 +616,6 @@ static int64_t d_write(struct vnode *v, uint64_t off, const void *buf, size_t le
     case DEV_URANDOM:
         urandom_mix(buf, len);
         return (int64_t)len;
-    case DEV_CONSOLE:
-        return console_write(buf, len);
     case DEV_VDA:
         return vda_write(v, off, buf, len);
     default:
@@ -632,6 +653,22 @@ static int d_readdir(struct vnode *dir, uint64_t cookie, struct dir_entry *out)
         };
         return 1;
     }
+    if (dn->kind == DEV_PTS) {
+        for (uint64_t idx = cookie - 2u; idx < FASTIX_MAX_PTYS; idx++) {
+            if ((pts_active_mask & (1u << idx)) != 0) {
+                const char *nm = pts_names[idx];
+                *out = (struct dir_entry){
+                    .ino = pts_nodes[idx].v.ino,
+                    .cookie = idx + 3u,
+                    .type = FASTIX_DT_CHR,
+                    .name = nm,
+                    .len = nm[1] == '\0' ? 1u : 2u,
+                };
+                return 1;
+            }
+        }
+        return 0;
+    }
     if (dn->kind != DEV_ROOT) {
         return 0;
     }
@@ -657,6 +694,9 @@ static void d_free(struct vnode *v)
 static void d_destroy(struct vnode *root)
 {
     struct devfs_inst *fs = D(root)->fs;
+    if (primary_devfs == fs) {
+        primary_devfs = NULL;
+    }
     pcache_drop_vnode(&fs->nodes[DEV_VDA].v);
     slab_free(&devfs_cache, fs);
 }
@@ -693,6 +733,28 @@ static const struct vnode_ops devfs_ops = {
     .destroy = d_destroy,
 };
 
+static void init_pts_nodes(struct devfs_inst *fs, const struct cred *cr,
+                           const struct fastix_timespec *now)
+{
+    for (uint32_t i = 0; i < FASTIX_MAX_PTYS; i++) {
+        struct dev_node *n = &pts_nodes[i];
+        memset(n, 0, sizeof(*n));
+        n->kind = DEV_PTS_SLAVE;
+        n->pts_idx = i;
+        n->fs = fs;
+        n->v.ino = DEV_COUNT + 1u + i;
+        n->v.mode = FASTIX_S_IFCHR | 0620u;
+        n->v.nlink = 1;
+        n->v.uid = cr->uid;
+        n->v.gid = cr->gid;
+        n->v.rdev = fastix_makedev(136u, i);
+        n->v.atime = *now;
+        n->v.mtime = *now;
+        n->v.ctime = *now;
+        n->v.ops = &devfs_ops;
+    }
+}
+
 int devfs_new(const struct cred *cr, struct vnode **root)
 {
     struct devfs_inst *fs = slab_alloc(&devfs_cache);
@@ -718,6 +780,10 @@ int devfs_new(const struct cred *cr, struct vnode **root)
         n->v.mtime = now;
         n->v.ctime = now;
         n->v.ops = &devfs_ops;
+    }
+    if (primary_devfs == NULL) {
+        primary_devfs = fs;
+        init_pts_nodes(fs, cr, &now);
     }
     pcache_vnode_init(&fs->nodes[DEV_VDA].v, false); /* disk-backed, evictable */
     fs->nodes[DEV_ROOT].v.refs = 1;

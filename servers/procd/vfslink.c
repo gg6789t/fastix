@@ -28,6 +28,7 @@
 #include "proc.h"
 #include "proc_internal.h"
 #include "server.h"
+#include "ttylink.h"
 #include "vfslink.h"
 
 extern const uint8_t fastix_image_vfsd_start[], fastix_image_vfsd_end[];
@@ -90,6 +91,11 @@ int vfslink_init(void)
     return err;
 }
 
+seL4_CPtr vfslink_service_ep(void)
+{
+    return service_ep.cap;
+}
+
 /* ---- client records ---- */
 
 static void client_free(uint32_t slot)
@@ -97,6 +103,7 @@ static void client_free(uint32_t slot)
     struct vfs_client *c = clients[slot];
     if (c->mapped) {
         vms_remove_special(vfsd->vs, client_addr(slot, 0), FASTIX_VFSD_CLIENT_STRIDE);
+        ttylink_unmap_client(slot);
     }
     if (c->view != seL4_CapNull) {
         (void)seL4_CNode_Delete(cspace_root(), c->view, seL4_WordBits); /* unmaps the view */
@@ -176,6 +183,11 @@ static int client_new(struct proc *p, uint32_t *slot_out)
         err = kobj_sel4_err(seL4_CNode_Mint(p->cnode.cap, FASTIX_CAP_VFSD_EP,
                                             FASTIX_ROOT_CNODE_BITS, cspace_root(), service_ep.cap,
                                             seL4_WordBits, CLIENT_EP_RIGHTS, badge));
+        if (err == 0 && ttylink_service_ep() != seL4_CapNull) {
+            err = kobj_sel4_err(seL4_CNode_Mint(
+                p->cnode.cap, FASTIX_CAP_TTYD_EP, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                ttylink_service_ep(), seL4_WordBits, CLIENT_EP_RIGHTS, badge));
+        }
     }
     if (err != 0) {
         client_free(slot);
@@ -199,8 +211,12 @@ static int client_map(uint32_t slot)
     if (err == 0) {
         err = vms_add_special(vfsd->vs, client_addr(slot, FASTIX_VFSD_FDEXP_OFF), c->fdexp, rw);
     }
+    if (err == 0) {
+        err = ttylink_map_client(slot, c->win, c->info, c->fdexp);
+    }
     if (err != 0) {
         vms_remove_special(vfsd->vs, client_addr(slot, 0), FASTIX_VFSD_CLIENT_STRIDE);
+        ttylink_unmap_client(slot);
         return err;
     }
     c->mapped = true;
@@ -347,12 +363,16 @@ int vfslink_set_window(struct proc *p)
         return 0;
     }
     vms_remove_special(vfsd->vs, addr, FASTIX_IOWIN_REGION);
-    return vms_add_special_shm(vfsd->vs, addr, FASTIX_IOWIN_REGION,
-                               FASTIX_PROT_READ | FASTIX_PROT_WRITE, c->win);
+    int err = vms_add_special_shm(vfsd->vs, addr, FASTIX_IOWIN_REGION,
+                                  FASTIX_PROT_READ | FASTIX_PROT_WRITE, c->win);
+    return err == 0 ? ttylink_set_window(p->vfs_slot, c->win) : err;
 }
 
 void vfslink_exit(struct proc *p)
 {
+    if (!p->is_server) {
+        ttylink_note_proc_exit(p->pid, p->pid == p->sid ? p->sid : 0);
+    }
     if (p->vfs_slot == VFSLINK_NO_SLOT) {
         if (p == vfsd) {
             kprint_str("procd: vfsd exited; files are no longer available\n");
@@ -630,7 +650,8 @@ static int vfsd_caps(struct proc *p)
     if (e == seL4_NoError) {
         e = seL4_TCB_SetPriority(p->main_thread->tcb.cap, seL4_CapInitThreadTCB, FASTIX_VFSD_PRIO);
     }
-    return kobj_sel4_err(e);
+    err = kobj_sel4_err(e);
+    return err == 0 ? ttylink_mint_vfs_wake(p->cnode.cap) : err;
 }
 
 int vfslink_start(void)

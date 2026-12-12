@@ -286,7 +286,9 @@ int ext2_create(struct vnode *dir, const char *name, size_t len, uint32_t mode,
 {
     struct enode *d = E(dir);
     uint32_t fmt = mode & FASTIX_S_IFMT;
-    if (fmt != FASTIX_S_IFREG && fmt != FASTIX_S_IFDIR && fmt != FASTIX_S_IFLNK) {
+    if (fmt != FASTIX_S_IFREG && fmt != FASTIX_S_IFDIR && fmt != FASTIX_S_IFLNK &&
+        fmt != FASTIX_S_IFIFO && fmt != FASTIX_S_IFCHR && fmt != FASTIX_S_IFBLK &&
+        fmt != FASTIX_S_IFSOCK) {
         return -FASTIX_EPERM;
     }
     if (fmt == FASTIX_S_IFDIR && dir->nlink >= EXT2_LINK_MAX) {

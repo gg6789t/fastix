@@ -90,4 +90,31 @@ struct fastix_rusage {
 };
 _Static_assert(sizeof(struct fastix_rusage) == 144, "struct rusage kernel size mismatch");
 
+/* reboot(2) magic and commands (match Linux/musl <sys/reboot.h>) */
+#define FASTIX_REBOOT_MAGIC1  0xfee1deadU
+#define FASTIX_REBOOT_MAGIC2  672274793U
+#define FASTIX_RB_AUTOBOOT    0x01234567U
+#define FASTIX_RB_HALT_SYSTEM 0xcdef0123U
+#define FASTIX_RB_POWER_OFF   0x4321fedcU
+
+/* Kernel sysinfo layout (112 bytes; musl appends 256 reserved bytes after mem_unit). */
+struct fastix_sysinfo {
+    uint64_t uptime;
+    uint64_t loads[3];
+    uint64_t totalram;
+    uint64_t freeram;
+    uint64_t sharedram;
+    uint64_t bufferram;
+    uint64_t totalswap;
+    uint64_t freeswap;
+    uint16_t procs;
+    uint16_t pad;
+    uint32_t _pad2;
+    uint64_t totalhigh;
+    uint64_t freehigh;
+    uint32_t mem_unit;
+    uint32_t _pad3;
+};
+_Static_assert(sizeof(struct fastix_sysinfo) == 112, "struct sysinfo kernel size mismatch");
+
 #endif /* FASTIX_SYS_ABI_H */

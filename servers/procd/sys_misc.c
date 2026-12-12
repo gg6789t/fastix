@@ -7,13 +7,16 @@
 #include <stdint.h>
 
 #include <arch/counter.h>
+#include <arch/qemu_exit.h>
 #include <fastix/abi.h>
 #include <fastix/config.h>
 #include <fastix/errno.h>
 #include <fastix/sys_abi.h>
 #include <fastix/time_abi.h>
+#include <libos/kprint.h>
 #include <libos/mem.h>
 
+#include "kobj.h"
 #include "proc.h"
 #include "sys_misc.h"
 #include "vdso.h"
@@ -281,6 +284,79 @@ static int64_t do_mremap(struct proc *p, const uint64_t a[6])
     return err == 0 ? (int64_t)addr : err;
 }
 
+static int do_sysinfo(struct proc *p, uint64_t buf_u)
+{
+    struct fastix_sysinfo si;
+    memset(&si, 0, sizeof(si));
+    struct kobj_stats ks = kobj_stats();
+    si.uptime = vdso_mono_ns() / FASTIX_NSEC_PER_SEC;
+    si.totalram = total_ram_bytes;
+    si.freeram = ks.free_bytes;
+    si.procs = (uint16_t)proc_count();
+    si.mem_unit = 1u;
+    return vms_write_user(p->vs, buf_u, &si, sizeof(si));
+}
+
+static int do_getgroups(struct proc *p, int32_t size, uint64_t list_u)
+{
+    if (size < 0) {
+        return -FASTIX_EINVAL;
+    }
+    if (size == 0) {
+        return (int)p->ngroups;
+    }
+    if ((uint32_t)size < p->ngroups) {
+        return -FASTIX_EINVAL;
+    }
+    if (p->ngroups > 0) {
+        int err = vms_write_user(p->vs, list_u, p->groups, p->ngroups * sizeof(uint32_t));
+        if (err != 0) {
+            return err;
+        }
+    }
+    return (int)p->ngroups;
+}
+
+static int do_setgroups(struct proc *p, uint64_t size, uint64_t list_u)
+{
+    if (p->euid != 0) {
+        return -FASTIX_EPERM;
+    }
+    if (size > FASTIX_NGROUPS_MAX) {
+        return -FASTIX_EINVAL;
+    }
+    uint32_t tmp[FASTIX_NGROUPS_MAX] = { 0 };
+    if (size > 0) {
+        int err = vms_read(p->vs, list_u, tmp, (size_t)size * sizeof(uint32_t));
+        if (err != 0) {
+            return err;
+        }
+    }
+    p->ngroups = (uint32_t)size;
+    memcpy(p->groups, tmp, sizeof(tmp));
+    proc_sync_info(p);
+    return 0;
+}
+
+static int do_reboot(const struct proc *p, uint64_t magic1, uint64_t magic2, uint64_t cmd)
+{
+    if (p->euid != 0) {
+        return -FASTIX_EPERM;
+    }
+    if ((uint32_t)magic1 != FASTIX_REBOOT_MAGIC1 || (uint32_t)magic2 != FASTIX_REBOOT_MAGIC2) {
+        return -FASTIX_EINVAL;
+    }
+    uint32_t c = (uint32_t)cmd;
+    if (c != FASTIX_RB_POWER_OFF && c != FASTIX_RB_HALT_SYSTEM && c != FASTIX_RB_AUTOBOOT) {
+        return -FASTIX_EINVAL;
+    }
+    kprint_str("procd: system shutdown (reboot cmd=");
+    kprint_hex(c);
+    kprint_str(")\n");
+    arch_qemu_exit(0);
+    return 0;
+}
+
 bool sys_misc_dispatch(struct call *c, enum outcome *out)
 {
     int64_t r;
@@ -302,6 +378,10 @@ bool sys_misc_dispatch(struct call *c, enum outcome *out)
     case FASTIX_SYS_sched_setaffinity: r = do_sched_affinity(p, (uint32_t)a[0], a[1], a[2], true); break;
     case FASTIX_SYS_madvise:           r = vms_madvise(p->vs, a[0], a[1], (int)a[2]); break;
     case FASTIX_SYS_mremap:            r = do_mremap(p, a); break;
+    case FASTIX_SYS_getgroups:         r = do_getgroups(p, (int32_t)a[0], a[1]); break;
+    case FASTIX_SYS_setgroups:         r = do_setgroups(p, a[0], a[1]); break;
+    case FASTIX_SYS_sysinfo:           r = do_sysinfo(p, a[0]); break;
+    case FASTIX_SYS_reboot:            r = do_reboot(p, a[0], a[1], a[2]); break;
     default:                           return false;
     }
     /* clang-format on */

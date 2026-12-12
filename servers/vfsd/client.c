@@ -2,22 +2,27 @@
 #include <fastix/cspace.h>
 #include <fastix/errno.h>
 #include <fastix/mman.h>
+#include <fastix/tty_proto.h>
 #include <fastix/vdso.h>
 #include <fastix_sys/sys.h>
 #include <libos/mem.h>
+#include <sel4/sel4.h>
 
 #include "client.h"
 #include "flock.h"
 #include "fsops.h"
 #include "vfsd.h"
 
-#define NOFILE   FASTIX_DEFAULT_NOFILE
-#define FD_FLAGS (FASTIX_O_ACCMODE | FASTIX_O_APPEND | FASTIX_O_NONBLOCK)
+#define NOFILE         FASTIX_DEFAULT_NOFILE
+#define FD_FLAGS       (FASTIX_O_ACCMODE | FASTIX_O_APPEND | FASTIX_O_NONBLOCK)
+#define TTYD_REL_Q_CAP 256u
 
 static struct client *clients; /* FASTIX_VFS_MAX_CLIENTS, demand-paged */
 static struct slab_cache ofd_cache;
 static struct vnode *root_vnode;
 static uint64_t n_clients;
+static uint32_t ttyd_rel_q[TTYD_REL_Q_CAP];
+static uint32_t ttyd_rel_head, ttyd_rel_tail, ttyd_rel_len;
 
 int clients_init(struct vnode *root)
 {
@@ -78,7 +83,8 @@ static const struct fastix_procinfo *info_of(const struct client *c)
 }
 
 struct ids {
-    uint32_t uid, euid, gid, egid, umask, rlim_nofile;
+    uint32_t uid, euid, gid, egid, umask, rlim_nofile, ngroups;
+    uint32_t groups[FASTIX_NGROUPS_MAX];
 };
 
 /* Reads the client's procinfo under its seqlock (procd updates it on setuid/umask/rlimit). */
@@ -87,7 +93,19 @@ static struct ids read_ids(const struct client *c)
     const struct fastix_procinfo *pi = info_of(c);
     for (;;) {
         uint32_t s1 = atomic_load_explicit(&pi->seq, memory_order_acquire);
-        struct ids r = { pi->uid, pi->euid, pi->gid, pi->egid, pi->umask, pi->rlim_nofile };
+        struct ids r = { .uid = pi->uid,
+                         .euid = pi->euid,
+                         .gid = pi->gid,
+                         .egid = pi->egid,
+                         .umask = pi->umask,
+                         .rlim_nofile = pi->rlim_nofile,
+                         .ngroups = pi->ngroups };
+        if (r.ngroups > FASTIX_NGROUPS_MAX) {
+            r.ngroups = FASTIX_NGROUPS_MAX;
+        }
+        for (uint32_t i = 0; i < r.ngroups; i++) {
+            r.groups[i] = pi->groups[i];
+        }
         atomic_thread_fence(memory_order_acquire);
         if ((s1 & 1u) == 0 && atomic_load_explicit(&pi->seq, memory_order_relaxed) == s1) {
             return r;
@@ -104,13 +122,26 @@ static int64_t client_nofile(const struct client *c)
 struct cred client_cred(const struct client *c)
 {
     struct ids r = read_ids(c);
-    return (struct cred){ r.euid, r.egid };
+    struct cred cr = { .uid = r.euid, .gid = r.egid, .ngroups = r.ngroups };
+    memcpy(cr.groups, r.groups, sizeof(cr.groups));
+    return cr;
 }
 
 struct cred client_real_cred(const struct client *c)
 {
     struct ids r = read_ids(c);
-    return (struct cred){ r.uid, r.gid };
+    struct cred cr = { .uid = r.uid, .gid = r.gid, .ngroups = r.ngroups };
+    memcpy(cr.groups, r.groups, sizeof(cr.groups));
+    return cr;
+}
+
+int client_clear_suid(const struct client *c, struct vnode *v)
+{
+    if ((v->mode & (FASTIX_S_ISUID | FASTIX_S_ISGID)) == 0) {
+        return 0; /* the usual case: no need to read the credentials on every write */
+    }
+    struct cred cr = client_cred(c);
+    return vnode_clear_suid(v, &cr);
 }
 
 uint32_t client_umask(const struct client *c)
@@ -128,8 +159,14 @@ static void export_fd(const struct client *c, int64_t fd, uint32_t word)
 
 static uint32_t export_word(const struct ofd *o)
 {
-    return o->owner == FASTIX_OWNER_PROCD ? fastix_fdexp_obj(FASTIX_OWNER_PROCD, o->obj)
-                                          : fastix_fdexp_obj(FASTIX_OWNER_VFSD, 0);
+    if (o->owner == FASTIX_OWNER_PROCD) {
+        return fastix_fdexp_obj(FASTIX_OWNER_PROCD, o->obj);
+    }
+    if (o->owner == FASTIX_OWNER_TTYD) {
+        uint32_t w = fastix_fdexp_obj(FASTIX_OWNER_TTYD, o->obj);
+        return (o->flags & FASTIX_O_NONBLOCK) != 0 ? (w | FASTIX_FDEXP_NONBLOCK) : w;
+    }
+    return fastix_fdexp_obj(FASTIX_OWNER_VFSD, 0);
 }
 
 static bool fd_cloexec(const struct client *c, int64_t fd)
@@ -185,6 +222,16 @@ struct ofd *ofd_new_vnode(struct vnode *v, uint32_t flags)
     return o;
 }
 
+static void ttyd_queue_release(uint32_t obj)
+{
+    if (ttyd_rel_len < TTYD_REL_Q_CAP) {
+        ttyd_rel_q[ttyd_rel_head] = obj;
+        ttyd_rel_head = (ttyd_rel_head + 1u) % TTYD_REL_Q_CAP;
+        ttyd_rel_len++;
+    }
+    seL4_Signal(fastix_cptr_l1(FASTIX_CAP_TTYD_EP));
+}
+
 void ofd_put(struct ofd *o)
 {
     if (--o->refs != 0) {
@@ -193,6 +240,8 @@ void ofd_put(struct ofd *o)
     if (o->owner == FASTIX_OWNER_PROCD) {
         uint64_t obj = o->obj;
         (void)procd_call(FASTIX_SRV_OBJ_RELEASE, 1, &obj);
+    } else if (o->owner == FASTIX_OWNER_TTYD) {
+        ttyd_queue_release(o->obj);
     } else {
         vnode_put(o->v);
     }
@@ -250,6 +299,21 @@ int64_t sys_dup3(struct client *c, int64_t oldfd, int64_t newfd, uint64_t flags)
     return newfd;
 }
 
+static void refresh_tty_exports(const struct ofd *o)
+{
+    uint32_t word = export_word(o);
+    for (uint32_t i = 0; i < FASTIX_VFS_MAX_CLIENTS; i++) {
+        if (!clients[i].used) {
+            continue;
+        }
+        for (int64_t fd = 0; fd < NOFILE; fd++) {
+            if (clients[i].fds[fd] == o) {
+                export_fd(&clients[i], fd, word);
+            }
+        }
+    }
+}
+
 static int64_t setfl(struct ofd *o, uint64_t arg)
 {
     uint32_t settable = FASTIX_O_APPEND | FASTIX_O_NONBLOCK;
@@ -257,6 +321,8 @@ static int64_t setfl(struct ofd *o, uint64_t arg)
     if (o->owner == FASTIX_OWNER_PROCD) {
         uint64_t mr[2] = { o->obj, o->flags };
         (void)procd_call(FASTIX_SRV_OBJ_SETFL, 2, mr);
+    } else if (o->owner == FASTIX_OWNER_TTYD) {
+        refresh_tty_exports(o);
     }
     return 0;
 }
@@ -431,4 +497,41 @@ int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a
     default:
         return -FASTIX_EINVAL;
     }
+}
+
+int64_t client_ttyd_install(uint32_t slot, uint32_t pid, uint32_t tty_obj, uint32_t flags)
+{
+    if (slot >= FASTIX_VFS_MAX_CLIENTS) {
+        return -FASTIX_ESRCH;
+    }
+    struct client *c = &clients[slot];
+    if (!c->used || c->pid != pid) {
+        return -FASTIX_ESRCH;
+    }
+    struct ofd *o = slab_alloc(&ofd_cache);
+    if (o == NULL) {
+        return -FASTIX_ENOMEM;
+    }
+    *o = (struct ofd){
+        .refs = 1,
+        .flags = flags & FD_FLAGS,
+        .owner = FASTIX_OWNER_TTYD,
+        .obj = tty_obj,
+    };
+    int fd = fd_install(c, o, 0, (flags & FASTIX_O_CLOEXEC) != 0);
+    if (fd < 0) {
+        slab_free(&ofd_cache, o);
+    }
+    return fd;
+}
+
+unsigned client_ttyd_poll_rel(uint32_t out[4])
+{
+    unsigned n = 0;
+    while (n < 4u && ttyd_rel_len > 0) {
+        out[n++] = ttyd_rel_q[ttyd_rel_tail];
+        ttyd_rel_tail = (ttyd_rel_tail + 1u) % TTYD_REL_Q_CAP;
+        ttyd_rel_len--;
+    }
+    return n;
 }
