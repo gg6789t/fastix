@@ -355,6 +355,8 @@ static int64_t vec_rw(uint32_t nr, const uint64_t a[6])
             r = procd_vec_rw(base, a[0], iov, a[2], total, &next_owner);
         } else if (!at_off && owner == FASTIX_OWNER_TTYD) {
             r = tty_vec_rw(base, is_write, a, iov, total, &next_owner);
+        } else if (!at_off && owner == FASTIX_OWNER_NETD) {
+            r = sys_net_vec_rw(base, is_write, a, &next_owner);
         } else {
             r = vfs_vec_rw(base, is_write, a, iov, total, &next_owner);
             if (next_owner == 0 && r >= 0) {
@@ -388,6 +390,8 @@ int64_t sys_fd_rw(uint32_t nr, int32_t fd, void *buf, uint64_t len)
             }
         } else if (owner == FASTIX_OWNER_TTYD) {
             r = fastix_tty_rw(nr, fd, buf, len, &next_owner);
+        } else if (owner == FASTIX_OWNER_NETD) {
+            r = fastix_net_rw(nr, fd, buf, len, &next_owner);
         } else {
             r = fastix_fd_try_rw(nr, fd, buf, len, &next_owner);
             if (next_owner == 0 && r >= 0) {
@@ -476,8 +480,10 @@ static int64_t sys_ioctl(const uint64_t a[6])
             __builtin_memcpy(w, (const void *)(uintptr_t)a[2], sz);
         }
         uint64_t m[3] = { a[0], req, sz != 0 ? (uint64_t)(uintptr_t)w : a[2] };
-        int64_t r = owner == FASTIX_OWNER_TTYD ? fastix_tty(FASTIX_SYS_ioctl, 3, m, more)
-                                               : fastix_vfs(FASTIX_SYS_ioctl, 3, m, more);
+        int64_t r = owner == FASTIX_OWNER_TTYD
+                        ? fastix_tty(FASTIX_SYS_ioctl, 3, m, more)
+                        : (owner == FASTIX_OWNER_NETD ? fastix_net(FASTIX_SYS_ioctl, 3, m, more)
+                                                      : fastix_vfs(FASTIX_SYS_ioctl, 3, m, more));
         if (r == 0 && sz != 0 && c_out) {
             __builtin_memcpy((void *)(uintptr_t)a[2], w, sz);
         }

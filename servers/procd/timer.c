@@ -14,12 +14,14 @@
 #include <sel4/sel4.h>
 
 #include "cspace.h"
+#include "fdobj.h"
 #include "futex.h"
 #include "heap.h"
 #include "kobj.h"
 #include "signal.h"
 #include "ticker.h"
 #include "timer.h"
+#include "netlink.h"
 #include "ttylink.h"
 #include "vdso.h"
 
@@ -343,6 +345,8 @@ void timer_tick(void)
     tick_sleepers();
     futex_tick();
     ttylink_tick();
+    netlink_tick();
+    fdobj_tick();
     for (unsigned i = 0; i < FASTIX_MAX_PROCS; i++) {
         struct proc *p = proc_table_at(i);
         if (p != NULL && !p->zombie) {

@@ -110,6 +110,9 @@ static int64_t open_check(struct client *c, struct vnode *v, uint64_t flags, boo
     if (vnode_is_lnk(v)) {
         return -FASTIX_ELOOP; /* O_NOFOLLOW on a symlink */
     }
+    if ((v->mode & FASTIX_S_IFMT) == FASTIX_S_IFSOCK) {
+        return -FASTIX_ENXIO;
+    }
     if ((flags & FASTIX_O_DIRECTORY) && !vnode_is_dir(v)) {
         return -FASTIX_ENOTDIR;
     }

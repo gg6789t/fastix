@@ -111,6 +111,16 @@ static bool is_vfs_nr(uint32_t nr)
     return (nr >= FASTIX_SYSGRP_FS && nr < FASTIX_SYSGRP_NET) || nr == FASTIX_SYS_getrandom;
 }
 
+static bool is_net_nr(uint32_t nr)
+{
+    return nr >= FASTIX_SYS_socket && nr <= FASTIX_SYS_shutdown;
+}
+
+static bool is_poll_nr(uint32_t nr)
+{
+    return nr >= FASTIX_SYS_ppoll && nr <= FASTIX_SYS_epoll_pwait;
+}
+
 int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
 {
     if (is_local_id(nr)) {
@@ -122,18 +132,23 @@ int64_t fastix_syscall(uint32_t nr, const uint64_t a[6])
     if (is_vfs_nr(nr)) {
         return sys_vfs_call(nr, a);
     }
-    if (nr == FASTIX_SYS_socket) {
-        return -FASTIX_EAFNOSUPPORT; /* sockets come with netd (Phase 7) */
+    if (is_net_nr(nr)) {
+        return sys_net_call(nr, a);
+    }
+    if (is_poll_nr(nr)) {
+        return sys_poll_call(nr, a);
     }
     if ((nr >= FASTIX_SYSGRP_NET && nr < FASTIX_SYSGRP_SYS) || nr >= FASTIX_SYSGRP_END) {
-        return -FASTIX_ENOSYS; /* sockets come with netd (Phase 7) */
+        return -FASTIX_ENOSYS;
     }
     int64_t r = fastix_call(nr, 6, a, NULL);
     if (nr == FASTIX_SYS_pipe2 && r == 0 && a[0] != 0) {
         const int32_t *fds = (const int32_t *)(uintptr_t)a[0];
         fdcache_set(fds[0], FASTIX_OWNER_PROCD);
         fdcache_set(fds[1], FASTIX_OWNER_PROCD);
-    } else if (nr == FASTIX_SYS_eventfd2 && r >= 0) {
+    } else if ((nr == FASTIX_SYS_eventfd2 || nr == FASTIX_SYS_timerfd_create ||
+                nr == FASTIX_SYS_signalfd4) &&
+               r >= 0) {
         fdcache_set((int32_t)r, FASTIX_OWNER_PROCD);
     }
     return r;
@@ -157,15 +172,15 @@ static int cp_prep_rw(uint32_t nr, const uint64_t a[6], struct fastix_cp_plan *p
 {
     int32_t fd = (int32_t)a[0];
     uint32_t owner = fdcache_get(fd);
-    if (owner == FASTIX_OWNER_TTYD) {
+    if (owner == FASTIX_OWNER_TTYD || owner == FASTIX_OWNER_NETD) {
         *done_res = sys_fd_rw(nr, fd, (void *)(uintptr_t)a[1], a[2]);
         return 0;
     }
     if (owner != FASTIX_OWNER_PROCD) {
         uint32_t real_owner = 0;
         int64_t r = fastix_fd_try_rw(nr, fd, (void *)(uintptr_t)a[1], a[2], &real_owner);
-        if (real_owner == FASTIX_OWNER_TTYD) {
-            fdcache_set(fd, FASTIX_OWNER_TTYD);
+        if (real_owner == FASTIX_OWNER_TTYD || real_owner == FASTIX_OWNER_NETD) {
+            fdcache_set(fd, real_owner);
             *done_res = sys_fd_rw(nr, fd, (void *)(uintptr_t)a[1], a[2]);
             return 0;
         }

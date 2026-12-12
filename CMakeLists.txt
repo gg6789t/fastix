@@ -107,8 +107,9 @@ fastix_driver(rtc_pl031 drivers/rtc_pl031/main.c)
 fastix_driver(virtio_rng drivers/virtio_rng/main.c)
 fastix_driver(virtio_blk drivers/virtio_blk/main.c)
 fastix_driver(fault_test drivers/fault_test/main.c)
+fastix_driver(virtio_net drivers/virtio_net/main.c)
 
-set(FASTIX_DRIVERS uart_pl011 rtc_pl031 virtio_rng virtio_blk fault_test)
+set(FASTIX_DRIVERS uart_pl011 rtc_pl031 virtio_rng virtio_blk fault_test virtio_net)
 set(driver_stripped_files "")
 foreach(drv IN LISTS FASTIX_DRIVERS)
     add_custom_command(
@@ -162,7 +163,8 @@ target_link_options(exec_helper PRIVATE ${TEST_LINK_FLAGS} -static
 
 # --- the C toolchain for user programs: musl + compiler-rt + fastix-cc (Phase 5) ---
 # libfastix_sys.a: the system call router musl calls (docs/adr/0008-syscall-bridge.md).
-add_library(fastix_sys STATIC libs/libfastix_sys/fdcache.c libs/libfastix_sys/syscall.c
+add_library(fastix_sys STATIC libs/libfastix_sys/fdcache.c libs/libfastix_sys/net_call.c
+            libs/libfastix_sys/poll_call.c libs/libfastix_sys/syscall.c
             libs/libfastix_sys/vfs_call.c arch/aarch64/fastix_sys_leaf.S)
 fastix_sel4_target(fastix_sys)
 target_compile_options(fastix_sys PRIVATE -Os -ffunction-sections -fdata-sections)
@@ -180,8 +182,10 @@ fastix_libc_program(libc_5f tests/libc/libc_5f.c)
 fastix_libc_program(libc_fdcache tests/libc/libc_fdcache.c)
 fastix_libc_program(libc_tty tests/libc/libc_tty.c)
 fastix_libc_program(libc_groups tests/libc/libc_groups.c)
+fastix_libc_program(libc_unix tests/libc/libc_unix.c)
+fastix_libc_program(libc_poll tests/libc/libc_poll.c tests/libc/libc_epoll.c)
 set(FASTIX_LIBC_BINS libc_hello libc_basic libc_sigwin libc_pthread libc_spawn libc_sys5d libc_5f
-    libc_fdcache libc_tty libc_groups)
+    libc_fdcache libc_tty libc_groups libc_unix libc_poll)
 
 set(FASTIX_INITRAMFS_BINS vmtest hello_static hello_pie exec_helper)
 set(bin_stripped_files "")
@@ -275,9 +279,25 @@ target_link_libraries(ttyd PRIVATE libos)
 target_link_options(ttyd PRIVATE ${TEST_LINK_FLAGS} -static -Wl,--image-base=${FASTIX_EXEC_BASE})
 set_target_properties(ttyd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
-# Embed the core bootstrap servers (devd, vfsd, ttyd) and initramfs.cpio into procd.
+# --- netd: network, AF_UNIX & readiness server, run by procd at Rank 40 ---
+add_executable(netd
+    servers/netd/start.S
+    servers/netd/dispatch.c
+    servers/netd/epoll.c
+    servers/netd/main.c
+    servers/netd/unix.c
+    servers/netd/unix_io.c)
+fastix_sel4_target(netd)
+target_compile_options(netd PRIVATE $<$<COMPILE_LANGUAGE:C>:-Os -ffunction-sections -fdata-sections>)
+target_include_directories(netd PRIVATE libs/libfastix_sys/include)
+target_link_libraries(netd PRIVATE libos)
+target_link_options(netd PRIVATE ${FASTIX_BIN_LINK_FLAGS} -static
+    -Wl,--image-base=${FASTIX_EXEC_BASE})
+set_target_properties(netd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+# Embed the core bootstrap servers (devd, vfsd, ttyd, netd) and initramfs.cpio into procd.
 # Unstripped ELFs stay in build/ for debugging.
-set(FASTIX_BOOT_SERVERS devd vfsd ttyd)
+set(FASTIX_BOOT_SERVERS devd vfsd ttyd netd)
 set(IMAGES_ASM "${CMAKE_CURRENT_BINARY_DIR}/images.S")
 set(images_text "")
 set(image_files "${FASTIX_INITRAMFS}")
@@ -318,6 +338,7 @@ add_executable(procd
     servers/procd/cspace.c
     servers/procd/devboot.c
     servers/procd/exec.c
+    servers/procd/fdobj.c
     servers/procd/fmap.c
     servers/procd/frame.c
     servers/procd/futex.c
@@ -326,6 +347,7 @@ add_executable(procd
     servers/procd/kobj.c
     servers/procd/loader.c
     servers/procd/main.c
+    servers/procd/netlink.c
     servers/procd/pipe.c
     servers/procd/proc.c
     servers/procd/proc_ids.c
@@ -372,6 +394,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/qemu.json"
   \"memory_mib\": ${QEMU_MEMORY},
   \"image\": \"${FASTIX_IMAGE}\",
   \"virtio_rng\": true,
-  \"virtio_blk\": true
+  \"virtio_blk\": true,
+  \"virtio_net\": true
 }
 ")

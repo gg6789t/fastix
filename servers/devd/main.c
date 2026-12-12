@@ -66,6 +66,9 @@ static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uin
     } else if (dev_id == VIRTIO_DEV_BLK && !drivers[FASTIX_DRV_BLK].spec.present) {
         kind = FASTIX_DRV_BLK;
         dma_cnt = 2;
+    } else if (dev_id == VIRTIO_DEV_NET && !drivers[FASTIX_DRV_NET].spec.present) {
+        kind = FASTIX_DRV_NET;
+        dma_cnt = DRV_MAX_DMA;
     }
     if (kind < FASTIX_DRV_COUNT) {
         drivers[kind].spec = (struct drv_spec){
@@ -74,7 +77,8 @@ static void record_virtio_spec(uint32_t dev_id, uint64_t base, uint32_t off, uin
             .has_mmio = true,
             .has_irq = true,
             .irq_edge = irq.edge,
-            .allow_cap_xfer = (kind == FASTIX_DRV_BLK),
+            .bind_irq_ntfn = (kind == FASTIX_DRV_NET),
+            .allow_cap_xfer = (kind == FASTIX_DRV_BLK || kind == FASTIX_DRV_NET),
             .mmio_paddr = base,
             .mmio_offset = off,
             .mmio_size = size,

@@ -734,7 +734,15 @@ static int p_readlink(struct vnode *v, char *buf, size_t cap, size_t *len)
             return -FASTIX_ENOENT;
         }
         if (o->owner == FASTIX_OWNER_PROCD) {
-            sb_str(&b, o->kind == FASTIX_OBJ_PIPE ? "pipe:[" : "eventfd:[");
+            const char *tag = o->kind == FASTIX_OBJ_PIPE       ? "pipe:["
+                              : o->kind == FASTIX_OBJ_TIMERFD  ? "timerfd:["
+                              : o->kind == FASTIX_OBJ_SIGNALFD ? "signalfd:["
+                                                               : "eventfd:[";
+            sb_str(&b, tag);
+            sb_u64(&b, o->obj);
+            sb_ch(&b, ']');
+        } else if (o->owner == FASTIX_OWNER_NETD) {
+            sb_str(&b, "socket:[");
             sb_u64(&b, o->obj);
             sb_ch(&b, ']');
         } else if (o->owner == FASTIX_OWNER_TTYD) {

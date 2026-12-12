@@ -13,7 +13,8 @@
 #define FASTIX_DRV_RNG   2
 #define FASTIX_DRV_BLK   3
 #define FASTIX_DRV_FAULT 4
-#define FASTIX_DRV_COUNT 5
+#define FASTIX_DRV_NET   5
+#define FASTIX_DRV_COUNT 6
 
 /*
  * devd fixed CSpace slots (single-level 12-bit CNode, guard = 52).
@@ -65,6 +66,10 @@
 #define DRV_CAP_PROCD_EP    8  /* populated ONLY for rtc_pl031 */
 #define DRV_CAP_SELF_CNODE  9  /* populated ONLY for drivers that receive cap transfers */
 #define DRV_CAP_XFER_FRAME  10 /* receive slot for per-IO direct DMA frame cap */
+#define DRV_CAP_CLIENT_NTFN 11 /* moved client async wake notification cap (virtio_net) */
+#define DRV_CAP_DMA_FRAME_2 12 /* extra DMA pages for multi-queue drivers (virtio_net) */
+#define DRV_CAP_DMA_FRAME_3 13
+#define DRV_MAX_DMA         4
 
 /* Isolated driver virtual address layout (plain integer defines for start.S too). */
 #define DRV_VADDR_IPCBUF    0x0000000000800000
@@ -72,6 +77,8 @@
 #define DRV_VADDR_MMIO      0x0000000000820000
 #define DRV_VADDR_DMA_0     0x0000000000830000
 #define DRV_VADDR_DMA_1     0x0000000000831000
+#define DRV_VADDR_DMA_2     0x0000000000832000
+#define DRV_VADDR_DMA_3     0x0000000000833000
 #define DRV_VADDR_STACK_TOP 0x0000000000900000
 
 /* procd server-control IPC labels (FASTIX_BADGE_SERVER, Rank 20/30 -> Rank 10). */
@@ -85,6 +92,7 @@
 #define FASTIX_SRVID_RTC  2
 #define FASTIX_SRVID_VFSD 3
 #define FASTIX_SRVID_TTYD 4
+#define FASTIX_SRVID_NETD 5
 
 /* devd client IPC labels (Rank 50/30 -> Rank 20). */
 #define DEVD_OP_INFO 0x100 /* -> MR1=drv_count, MR2=free_bytes, MR3=slots_used, MR4=dtb_size */
@@ -115,6 +123,20 @@
 /* fault_test driver IPC labels (proves devd fault isolation & restart). */
 #define FAULT_OP_PING  0x240 /* MR0=val -> MR0=0, MR1=val+1, MR2=restart_gen */
 #define FAULT_OP_CRASH 0x241 /* triggers deliberate data abort mid-call (caller gets -EIO) */
+
+/* virtio_net driver IPC labels and DMA authority badge (minted for netd only).
+ * Disjoint from devd's bound IRQ notification badge (1). */
+#define NET_BADGE_DMA         0x100ULL
+#define FASTIX_ETH_MTU        1500U
+#define FASTIX_ETH_FRAME_MIN  14U
+#define FASTIX_ETH_FRAME_MAX  1514U
+#define FASTIX_NET_INLINE_MAX 928U  /* fits inside seL4_MsgMaxLength (120 words) with header MRs */
+#define NET_OP_INFO           0x250 /* -> MR0=0, MR1=mac(48b), MR2=mtu, MR3=tx_pkts, MR4=rx_pkts */
+#define NET_OP_SET_NTFN       0x251 /* extraCap0=badged wake ntfn for async RX notify -> MR0=0 */
+#define NET_OP_TX_INLINE      0x252 /* MR0=len(14..928), MR1..=frame bytes -> MR0=0 */
+#define NET_OP_TX_DMA  0x253 /* MR0=off, MR1=len(14..1514), cap0=frame (NET_BADGE_DMA) -> 0 */
+#define NET_OP_RX      0x254 /* -> MR0=total_len(0=empty), MR1=chunk_len, MR2..=bytes */
+#define NET_OP_RX_CONT 0x255 /* -> MR0=rem_len, MR1..=remaining bytes of current RX frame */
 
 #ifndef __ASSEMBLER__
 

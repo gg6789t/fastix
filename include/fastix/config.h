@@ -59,8 +59,8 @@
     0x0000004100000000 /* procd views of active pipe rings (64 x 128 KB) */
 #define FASTIX_PROCD_FDEXP_VADDR \
     0x0000004200000000 /* procd read-only views of vfsd's FD tables (4 KB per client) */
-#define FASTIX_PROCD_MAX_PIPES  64
-#define FASTIX_PROCD_MAX_FDOBJS 1024               /* pipe-end + eventfd objects (index 0 unused) */
+#define FASTIX_PROCD_MAX_PIPES  128
+#define FASTIX_PROCD_MAX_FDOBJS 1024 /* pipe/eventfd/timerfd/signalfd objs (index 0 unused) */
 #define FASTIX_PROCD_HEAP_VADDR 0x0000005000000000 /* procd heap (slab pages), grows up */
 #define FASTIX_PROCD_HEAP_MAX   134217728          /* 128 MB */
 

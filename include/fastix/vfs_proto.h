@@ -21,10 +21,13 @@
 #define FASTIX_OWNER_VFSD  1u
 #define FASTIX_OWNER_PROCD 2u
 #define FASTIX_OWNER_TTYD  3u
+#define FASTIX_OWNER_NETD  4u
 
 /* Kinds of procd objects (work item flags). */
-#define FASTIX_OBJ_PIPE    1u
-#define FASTIX_OBJ_EVENTFD 2u
+#define FASTIX_OBJ_PIPE     1u
+#define FASTIX_OBJ_EVENTFD  2u
+#define FASTIX_OBJ_TIMERFD  3u
+#define FASTIX_OBJ_SIGNALFD 4u
 
 /* Exported FD table: one 32-bit word per FD (owner << 28 | flags | object index; 0 = closed),
  * written by vfsd with single atomic stores and mapped read-only in procd and ttyd. */

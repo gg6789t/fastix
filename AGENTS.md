@@ -954,7 +954,7 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
   - `netd`: `AF_UNIX` (`STREAM`/`DGRAM`/`SEQPACKET`, `SCM_RIGHTS` FD passing, `SCM_CREDENTIALS`), loopback `lo`, Ethernet/ARP/NDP, IPv4/IPv6, ICMP, UDP, full RFC-compliant TCP.
   - Unified Event Broker supporting `poll`/`ppoll`, `select`/`pselect`, `epoll_create1`/`epoll_ctl`/`epoll_pwait` simultaneously over sockets, pipes, PTYs, `eventfd`, `timerfd`, and `signalfd`.
   - Userland network tools: `ip`, `ping`, `nc`, `dhcpc`, `wget`, DNS resolver (`/etc/resolv.conf` via musl).
-  - Userland multi-user tools (`su`, `login`, `passwd` in `toybox` + `/etc/shadow`) and BSD-style `/usr/local` hierarchy (`/usr/local/{bin,sbin,lib,include}`) in `rootfs/mkrootfs.py` and `PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin` in `rootfs/etc/profile` so third-party / user-installed binaries stay cleanly separated from the base OS.
+  - Userland multi-user & BSD-style boot/admin UX: `su`, `login`, `passwd` in `toybox` + `/etc/shadow`, interactive `login:` prompt + `/etc/motd` + `/etc/rc.conf`, `/sbin/shutdown` wrapper (+ align `init.c` `SIGTERM`/`SIGUSR1`/`SIGUSR2` reboot signals with `toybox`), and BSD-style `/usr/local` hierarchy (`/usr/local/{bin,sbin,lib,include}`) in `rootfs/mkrootfs.py` and `PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin` in `rootfs/etc/profile` so third-party / user-installed binaries stay cleanly separated from the base OS.
 - **Exit Criteria:**
   - QEMU networking tests (with QEMU user/tap networking): DHCP lease acquisition, DNS lookup, `ping`, HTTP download via `wget`, TCP echo/throughput test, IPv6 loopback test.
   - `AF_UNIX` `SCM_RIGHTS` test passes an open file FD from Process A to Process B and verifies Process B reads from the exact shared offset.
@@ -966,6 +966,7 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
   - `procd` dynamic ELF loader (`PT_INTERP` + full `auxv`), musl `libc.so` / `ld-musl-aarch64-fastix.so.1`, `dlopen`/`dlsym`/`dlclose`.
   - `ext4` (extents + `jbd2` journal replay on mount after simulated power-cut) + `fat32` + optional `virtio-fs`.
   - Remaining POSIX APIs: POSIX `mq_*`, SysV `shm`/`sem`, `aio_*`, `pwritev`/`preadv`, `sendfile`, `copy_file_range`, `fallocate`, `F_OFD_SETLK`, full `OPTS` gaps.
+  - Curated permissive BSD base tools (dynamically linked against `libc.so`, ~100–150 KB total): `doas`, `vis`/`unvis`, `jot`, `ed`, `bc`/`dc`.
 - **Exit Criteria:**
   - Dynamic binaries and `dlopen` plugin tests pass; shared `libc.so` pages are physically shared across 10 concurrent processes (verified via `procd` memory stats).
   - Power-cut crash test: kill QEMU mid-heavy `ext4` write workload 20 times, remount, verify journal replay restores a 100% consistent filesystem (`e2fsck -fn` on host reports 0 errors!).

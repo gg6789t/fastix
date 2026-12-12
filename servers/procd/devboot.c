@@ -333,13 +333,17 @@ int devboot_install_drv_ep(struct proc *p, uint32_t kind)
     if (kind >= FASTIX_DRV_COUNT || drv_ep_slots[kind] == seL4_CapNull) {
         return -FASTIX_ENOENT;
     }
-    seL4_CPtr dst = FASTIX_CAP_DRV_FIRST + kind;
+    seL4_CPtr dst = fastix_cap_drv_slot(kind);
     (void)seL4_CNode_Delete(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS);
     seL4_Error err;
     if (p->is_server && kind == FASTIX_DRV_BLK) {
         /* Only trusted system servers (vfsd) receive CanGrant + BLK_BADGE_DMA. */
         err = seL4_CNode_Mint(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
                               drv_ep_slots[kind], seL4_WordBits, seL4_AllRights, BLK_BADGE_DMA);
+    } else if (p->is_server && kind == FASTIX_DRV_NET) {
+        /* Only trusted system servers (netd) receive CanGrant + NET_BADGE_DMA. */
+        err = seL4_CNode_Mint(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),
+                              drv_ep_slots[kind], seL4_WordBits, seL4_AllRights, NET_BADGE_DMA);
     } else if (p->is_server && kind == FASTIX_DRV_UART) {
         /* ttyd needs CanGrant to transfer its RX wake notification cap via UART_OP_SET_NTFN. */
         err = seL4_CNode_Copy(p->cnode.cap, dst, FASTIX_ROOT_CNODE_BITS, cspace_root(),

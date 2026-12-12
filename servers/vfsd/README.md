@@ -28,6 +28,8 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
   clear `S_ISUID`/`S_ISGID`; permission/`chown`/`chmod` checks honor supplementary groups from `procinfo`.
 - **From ttyd (Rank 40 → Rank 30):** `FASTIX_VFS_TTYD_INSTALL`, `FASTIX_VFS_TTYD_POLL_REL`, and
   `FASTIX_VFS_TTYD_PTS_MASK` (updates dynamic `/dev/pts/0..31` entries in `devfs`).
+- **From netd (Rank 40 → Rank 30):** `FASTIX_VFS_NETD_{INSTALL,POLL_REL,BIND_SOCK,RESOLVE_SOCK,PIN_FD,INSTALL_PINNED,UNPIN,PIN_REFS}`
+  for `FASTIX_OWNER_NETD` socket/epoll OFDs, `S_IFSOCK` path bind/resolve, and `SCM_RIGHTS` OFD pinning + cycle GC.
 - **From procd:** work items `NEW`, `EXEC`, `EXIT`, `INSTALL`, `EXEC_LOAD`, `MMAP_OPEN`,
   `MMAP_CLOSE`, `MMAP_FAULT`, and `MSYNC`, pulled with `FASTIX_SRV_VFS_WORK` when `procd` signals.
 - **Downward calls:** to `procd` (Rank 10) for `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`,

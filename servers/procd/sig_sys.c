@@ -21,7 +21,31 @@
 #include "vdso.h"
 #include "timer.h"
 
+bool sig_must_interrupt(const struct thread *t)
+{
+    return !t->exited && !t->proc->zombie && sig_first_action(t) != 0;
+}
+
 /* ---- syscalls ---- */
+
+void sig_send_child(struct proc *parent, const struct proc *child, int cld_code, int cld_status)
+{
+    if (parent == NULL || parent->zombie) {
+        return;
+    }
+    if ((cld_code == FASTIX_CLD_STOPPED || cld_code == FASTIX_CLD_CONTINUED) &&
+        (parent->sigact[FASTIX_SIGCHLD].flags & FASTIX_SA_NOCLDSTOP) != 0) {
+        return;
+    }
+    struct fastix_siginfo info = {
+        .si_signo = FASTIX_SIGCHLD,
+        .si_code = cld_code,
+        .si_pid = child->pid,
+        .si_uid = child->uid,
+        .si_status = cld_status,
+    };
+    (void)sig_send_proc(parent, FASTIX_SIGCHLD, &info);
+}
 
 int sig_sys_action(struct proc *p, int sig, uint64_t act_u, uint64_t oldact_u)
 {

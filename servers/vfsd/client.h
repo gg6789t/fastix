@@ -17,12 +17,13 @@
 /* One open file description, shared by dup'ed and inherited FDs. */
 struct ofd {
     uint32_t refs;
-    uint32_t flags;  /* O_ACCMODE | O_APPEND | O_NONBLOCK */
-    uint32_t owner;  /* FASTIX_OWNER_VFSD or FASTIX_OWNER_PROCD */
-    uint32_t obj;    /* procd object index (owner PROCD) */
-    uint32_t kind;   /* procd object kind, FASTIX_OBJ_* (owner PROCD) */
-    uint64_t pos;    /* file offset, or readdir cookie for directories */
-    struct vnode *v; /* the open vnode (owner VFSD), one reference */
+    uint32_t pin_refs; /* subset of refs held by netd SCM_RIGHTS pins */
+    uint32_t flags;    /* O_ACCMODE | O_APPEND | O_NONBLOCK */
+    uint32_t owner;    /* FASTIX_OWNER_VFSD or FASTIX_OWNER_PROCD */
+    uint32_t obj;      /* procd object index (owner PROCD) */
+    uint32_t kind;     /* procd object kind, FASTIX_OBJ_* (owner PROCD) */
+    uint64_t pos;      /* file offset, or readdir cookie for directories */
+    struct vnode *v;   /* the open vnode (owner VFSD), one reference */
 };
 
 struct client {
@@ -41,6 +42,8 @@ struct client *client_from_badge(uint64_t badge);
 
 /* Live client with this PID, or NULL (used by procfs /proc/<pid>/{cwd,fd}). */
 struct client *client_find_pid(uint32_t pid);
+/* Live client at slot matching pid, or NULL (used by downward server ops). */
+struct client *client_find_slot(uint32_t slot, uint32_t pid);
 
 /* Effective (and real) credentials and umask, read from the client's procinfo page. */
 struct cred client_cred(const struct client *c);
@@ -59,6 +62,15 @@ int64_t client_work(uint32_t kind, uint32_t slot, uint32_t pid, const uint64_t a
 /* ttyd -> vfsd downward FD install & OFD release polling (Rank 40 -> Rank 30). */
 int64_t client_ttyd_install(uint32_t slot, uint32_t pid, uint32_t tty_obj, uint32_t flags);
 unsigned client_ttyd_poll_rel(uint32_t out[4]);
+
+/* netd -> vfsd downward FD install, OFD release polling, and SCM_RIGHTS pinning. */
+int64_t client_netd_install(uint32_t slot, uint32_t pid, uint32_t net_obj, uint32_t flags);
+unsigned client_netd_poll_rel(uint32_t out[4]);
+int64_t client_netd_pin_fd(uint32_t slot, uint32_t pid, int64_t fd, uint32_t *owner_out,
+                           uint32_t *obj_out);
+int64_t client_netd_install_pinned(uint32_t slot, uint32_t pid, uint32_t pin_id, bool cloexec);
+void client_netd_unpin(uint32_t pin_id);
+uint32_t client_netd_pin_refs(uint32_t pin_id);
 
 /* OFDs */
 struct ofd *ofd_new_vnode(struct vnode *v, uint32_t flags); /* takes the caller's v reference */

@@ -7,6 +7,7 @@
 #include <fastix/dev_proto.h>
 #include <fastix/errno.h>
 #include <fastix/mman.h>
+#include <fastix/net_proto.h>
 #include <fastix/tty_proto.h>
 #include <fastix_sys/sys.h>
 #include <libos/kprint.h>
@@ -275,7 +276,69 @@ static unsigned handle_ttyd(seL4_MessageInfo_t info, const uint64_t a[6])
     }
 }
 
-/* Answers one client (or ttyd) call; returns the number of reply words (in the IPC buffer). */
+static unsigned handle_netd_pins(uint64_t label, const uint64_t a[6], unsigned n_args)
+{
+    if (label == FASTIX_VFS_NETD_PIN_FD) {
+        uint32_t own = 0, obj = 0;
+        int64_t r = client_netd_pin_fd((uint32_t)a[0], (uint32_t)a[1], (int64_t)a[2], &own, &obj);
+        seL4_SetMR(0, (uint64_t)r);
+        seL4_SetMR(1, own);
+        seL4_SetMR(2, obj);
+        return 3;
+    }
+    if (label == FASTIX_VFS_NETD_INSTALL_PINNED) {
+        seL4_SetMR(0, (uint64_t)client_netd_install_pinned((uint32_t)a[0], (uint32_t)a[1],
+                                                           (uint32_t)a[2], a[3] != 0));
+        return 1;
+    }
+    if (label == FASTIX_VFS_NETD_UNPIN) {
+        for (unsigned i = 0; i < n_args && i < 4u; i++) {
+            client_netd_unpin((uint32_t)a[i]);
+        }
+        seL4_SetMR(0, 0);
+        return 1;
+    }
+    if (label == FASTIX_VFS_NETD_PIN_REFS) {
+        seL4_SetMR(0, client_netd_pin_refs((uint32_t)a[0]));
+        return 1;
+    }
+    seL4_SetMR(0, (uint64_t)(int64_t)-FASTIX_ENOSYS);
+    return 1;
+}
+
+/* Handles downward calls from netd (Rank 40 -> Rank 30). */
+static unsigned handle_netd(seL4_MessageInfo_t info, const uint64_t a[6], unsigned n_args)
+{
+    uint64_t label = seL4_MessageInfo_get_label(info);
+    uint64_t key = 0;
+    switch (label) {
+    case FASTIX_VFS_NETD_INSTALL:
+        seL4_SetMR(0, (uint64_t)client_netd_install((uint32_t)a[0], (uint32_t)a[1], (uint32_t)a[2],
+                                                    (uint32_t)a[3]));
+        return 1;
+    case FASTIX_VFS_NETD_POLL_REL: {
+        uint32_t out[4];
+        unsigned n = client_netd_poll_rel(out);
+        seL4_SetMR(0, n);
+        for (unsigned i = 0; i < n; i++) {
+            seL4_SetMR((int)(1u + i), out[i]);
+        }
+        return 1u + n;
+    }
+    case FASTIX_VFS_NETD_BIND_SOCK:
+        seL4_SetMR(0, (uint64_t)fs_netd_bind_sock((uint32_t)a[0], (uint32_t)a[1], a[2], &key));
+        seL4_SetMR(1, key);
+        return 2;
+    case FASTIX_VFS_NETD_RESOLVE_SOCK:
+        seL4_SetMR(0, (uint64_t)fs_netd_resolve_sock((uint32_t)a[0], (uint32_t)a[1], a[2], &key));
+        seL4_SetMR(1, key);
+        return 2;
+    default:
+        return handle_netd_pins(label, a, n_args);
+    }
+}
+
+/* Answers one client (or ttyd/netd) call; returns the number of reply words (in the IPC buffer). */
 static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
 {
     uint64_t a[6] = { 0 };
@@ -283,9 +346,13 @@ static unsigned handle(uint64_t badge, seL4_MessageInfo_t info)
     for (unsigned i = 0; i < n && i < 6; i++) {
         a[i] = seL4_GetMR((int)i);
     }
-    if (fastix_badge_type(badge) == FASTIX_BADGE_SERVER &&
-        fastix_badge_pid(badge) == FASTIX_SRVID_TTYD) {
-        return handle_ttyd(info, a);
+    if (fastix_badge_type(badge) == FASTIX_BADGE_SERVER) {
+        if (fastix_badge_pid(badge) == FASTIX_SRVID_TTYD) {
+            return handle_ttyd(info, a);
+        }
+        if (fastix_badge_pid(badge) == FASTIX_SRVID_NETD) {
+            return handle_netd(info, a, n);
+        }
     }
     struct client *c = client_from_badge(badge);
     uint32_t owner = 0, extra = 0;

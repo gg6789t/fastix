@@ -107,7 +107,7 @@ def main() -> int:
         add_file(f"etc/{cfg}", os.path.join(etc_dir, cfg), 0o644)
 
     # Isolated Rank 20 driver ELFs
-    for drv in ("uart_pl011", "rtc_pl031", "virtio_rng", "virtio_blk", "fault_test"):
+    for drv in ("uart_pl011", "rtc_pl031", "virtio_rng", "virtio_blk", "fault_test", "virtio_net"):
         add_file(f"lib/drivers/{drv}", os.path.join(args.build, f"{drv}.stripped"), 0o755)
 
     # Optional extra files

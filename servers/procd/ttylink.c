@@ -8,6 +8,7 @@
 #include <fastix/dev_proto.h>
 #include <fastix/errno.h>
 #include <fastix/mman.h>
+#include <fastix/poll_abi.h>
 #include <fastix/signal_abi.h>
 #include <fastix/tty_proto.h>
 #include <fastix/vfs_proto.h>
@@ -19,6 +20,7 @@
 #include "frame.h"
 #include "kobj.h"
 #include "loader.h"
+#include "netlink.h"
 #include "proc.h"
 #include "proc_internal.h"
 #include "server.h"
@@ -307,6 +309,9 @@ static int ttyd_caps(struct proc *p)
         e = seL4_TCB_SetPriority(p->main_thread->tcb.cap, seL4_CapInitThreadTCB, FASTIX_VFSD_PRIO);
     }
     err = kobj_sel4_err(e);
+    if (err == 0) {
+        err = netlink_mint_tty_wake(p->cnode.cap);
+    }
     return err == 0 ? ttyd_waiter_replies(p) : err;
 }
 
@@ -330,6 +335,10 @@ int ttylink_start(void)
     p->is_server = true;
     proc_set_exec_meta(p, "/sbin/ttyd", argv);
     err = loader_load(p->vs, &la, &entry, &sp);
+    if (err == 0 && netlink_tty_ready_frame() != NULL) {
+        err = vms_add_special(p->vs, FASTIX_TTY_READY_VADDR, netlink_tty_ready_frame(),
+                              FASTIX_PROT_READ | FASTIX_PROT_WRITE);
+    }
     if (err == 0) {
         err = ttyd_caps(p);
     }

@@ -41,8 +41,8 @@ int64_t fs_ioctl(struct client *c, const uint64_t a[6], uint32_t *owner)
     default:
         break;
     }
-    if (o->owner == FASTIX_OWNER_TTYD) {
-        *owner = FASTIX_OWNER_TTYD;
+    if (o->owner == FASTIX_OWNER_TTYD || o->owner == FASTIX_OWNER_NETD) {
+        *owner = o->owner;
         return -FASTIX_ESTALEFD;
     }
     if (req == FASTIX_FIONREAD) {
@@ -122,7 +122,10 @@ int64_t fs_fstatfs(struct client *c, const uint64_t a[6])
     }
     if (o->owner != FASTIX_OWNER_VFSD) {
         memset(st, 0, sizeof(*st));
-        st->f_type = o->owner == FASTIX_OWNER_TTYD ? FASTIX_DEVFS_MAGIC : FASTIX_PIPEFS_MAGIC;
+        st->f_type =
+            o->owner == FASTIX_OWNER_TTYD
+                ? FASTIX_DEVFS_MAGIC
+                : (o->owner == FASTIX_OWNER_NETD ? FASTIX_SOCKFS_MAGIC : FASTIX_PIPEFS_MAGIC);
         st->f_bsize = FASTIX_PAGE_SIZE;
         st->f_frsize = FASTIX_PAGE_SIZE;
         st->f_namelen = FASTIX_NAME_MAX;
@@ -309,4 +312,66 @@ int64_t fs_getrandom(struct client *c, const uint64_t a[6])
         return -FASTIX_EFAULT;
     }
     return devfs_getrandom(dst, (size_t)a[1], flags);
+}
+
+/* ---- netd AF_UNIX socket vnode bind/resolve ---- */
+
+static struct walk net_walk;
+
+static uint64_t vnode_sock_key(const struct vnode *v)
+{
+    uint64_t mid = v->mnt != NULL ? (uint64_t)v->mnt->id : 0u;
+    return (mid << 32) | (v->ino & 0xFFFFFFFFULL);
+}
+
+int64_t fs_netd_bind_sock(uint32_t slot, uint32_t pid, uint64_t path_u, uint64_t *key_out)
+{
+    struct client *c = client_find_slot(slot, pid);
+    if (c == NULL) {
+        return -FASTIX_ESRCH;
+    }
+    int64_t err = fs_walk_at(c, FASTIX_AT_FDCWD, path_u, WALK_PARENT, &net_walk);
+    if (err == 0 &&
+        (net_walk.len == 0 || net_walk.v != NULL || name_is_dot(net_walk.name, net_walk.len))) {
+        err = -FASTIX_EADDRINUSE;
+    } else if (err == 0 && net_walk.slash) {
+        err = -FASTIX_ENOENT;
+    }
+    if (err == 0) {
+        struct cred cr = client_cred(c);
+        err = vnode_access(net_walk.dir, &cr, FASTIX_W_OK | FASTIX_X_OK);
+        if (err == 0) {
+            uint32_t mode = FASTIX_S_IFSOCK | (0777u & ~client_umask(c));
+            struct vnode *v = NULL;
+            err = net_walk.dir->ops->create(net_walk.dir, net_walk.name, net_walk.len, mode, &cr,
+                                            NULL, 0, &v);
+            if (err == 0) {
+                *key_out = vnode_sock_key(v);
+                vnode_put(v);
+            }
+        }
+    }
+    walk_done(&net_walk);
+    return err;
+}
+
+int64_t fs_netd_resolve_sock(uint32_t slot, uint32_t pid, uint64_t path_u, uint64_t *key_out)
+{
+    struct client *c = client_find_slot(slot, pid);
+    if (c == NULL) {
+        return -FASTIX_ESRCH;
+    }
+    int64_t err = fs_walk_at(c, FASTIX_AT_FDCWD, path_u, WALK_FOLLOW, &net_walk);
+    if (err == 0 && (net_walk.v->mode & FASTIX_S_IFMT) != FASTIX_S_IFSOCK) {
+        err = -FASTIX_ECONNREFUSED;
+    }
+    if (err == 0) {
+        struct cred cr = client_cred(c);
+        err = vnode_access(net_walk.v, &cr, FASTIX_W_OK);
+    }
+    if (err == 0) {
+        *key_out = vnode_sock_key(net_walk.v);
+    }
+    walk_done(&net_walk);
+    return err;
 }

@@ -58,7 +58,8 @@
 - 2026-11-19: Phase 0 done (`54fe7c5`): seL4 17.0.0 boots procd in QEMU.
 
 ## Next Steps
-1. **Phase 7 (`netd`, sockets, `poll`/`epoll`, `AF_UNIX`, TCP/IP via `virtio-net`, plus `su`/`login`/`passwd` and BSD-style `/usr/local/{bin,sbin,lib,include}` + `PATH` in `rootfs/`).**
+1. **Phase 7 (`netd`, sockets, `poll`/`epoll`, `AF_UNIX`, TCP/IP via `virtio-net`, plus `su`/`login`/`passwd`, `login:` prompt + `/etc/motd` + `/etc/rc.conf`, `/sbin/shutdown`, and BSD-style `/usr/local/{bin,sbin,lib,include}` + `PATH` in `rootfs/`).**
+2. **Phase 8 (`ld.so` + shared `libc.so`, `ext4` journaling, plus curated BSD tools `doas`, `vis`/`unvis`, `jot`, `ed`, `bc`/`dc`).**
 
 ## Known Issues & Open Questions
 - **Temporary static userland sizes until Phase 8 shared `libc.so` (owner decided 2026-12-12 to keep `AGENTS.md` budgets unchanged):** `toybox` is 418.6 KB (<= 600 KB) and the full shell boot image is 1.31 MiB (<= 4 MiB); static `dash` (154.2 KB vs 128 KB), `onetrue-awk` (174.7 KB vs 160 KB), and `init` (17.3 KB vs 15 KB) temporarily exceed targets due to static AArch64 `musl` + `libfastix_sys.a` (`docs/adr/0014-init-and-userland.md`).

@@ -13,6 +13,8 @@
 #include <fastix/fs_abi.h>
 #include <fastix/futex_abi.h>
 #include <fastix/mman.h>
+#include <fastix/net_proto.h>
+#include <fastix/poll_abi.h>
 #include <fastix/signal_abi.h>
 #include <fastix/sys_abi.h>
 #include <fastix/time_abi.h>
@@ -29,18 +31,24 @@ enum {
 };
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/reboot.h>
+#include <sys/signalfd.h>
 #include <sys/sysinfo.h>
 #include <sys/random.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/times.h>
+#include <sys/un.h>
 #include <sys/utsname.h>
 #include <termios.h>
 #include <time.h>
@@ -160,6 +168,49 @@ _Static_assert(RB_AUTOBOOT == FASTIX_RB_AUTOBOOT && RB_HALT_SYSTEM == FASTIX_RB_
                "RB_*");
 _Static_assert(offsetof(struct sysinfo, mem_unit) == offsetof(struct fastix_sysinfo, mem_unit),
                "struct sysinfo layout mismatch");
+_Static_assert(
+    sizeof(struct sockaddr_un) == sizeof(struct fastix_sockaddr_un) &&
+        sizeof(struct ucred) == sizeof(struct fastix_ucred) &&
+        sizeof(struct linger) == sizeof(struct fastix_linger) &&
+        sizeof(struct cmsghdr) == sizeof(struct fastix_cmsghdr) &&
+        sizeof(struct msghdr) == sizeof(struct fastix_msghdr) &&
+        offsetof(struct msghdr, msg_control) == offsetof(struct fastix_msghdr, msg_control) &&
+        offsetof(struct msghdr, msg_flags) == offsetof(struct fastix_msghdr, msg_flags) &&
+        AF_UNIX == FASTIX_AF_UNIX && AF_INET == FASTIX_AF_INET && AF_INET6 == FASTIX_AF_INET6 &&
+        SOCK_STREAM == FASTIX_SOCK_STREAM && SOCK_DGRAM == FASTIX_SOCK_DGRAM &&
+        SOCK_SEQPACKET == FASTIX_SOCK_SEQPACKET && SOCK_NONBLOCK == FASTIX_SOCK_NONBLOCK &&
+        SOCK_CLOEXEC == FASTIX_SOCK_CLOEXEC && SHUT_RD == FASTIX_SHUT_RD &&
+        SHUT_WR == FASTIX_SHUT_WR && SHUT_RDWR == FASTIX_SHUT_RDWR && MSG_PEEK == FASTIX_MSG_PEEK &&
+        MSG_CTRUNC == FASTIX_MSG_CTRUNC && MSG_TRUNC == FASTIX_MSG_TRUNC &&
+        MSG_DONTWAIT == FASTIX_MSG_DONTWAIT && MSG_EOR == FASTIX_MSG_EOR &&
+        MSG_WAITALL == FASTIX_MSG_WAITALL && MSG_NOSIGNAL == FASTIX_MSG_NOSIGNAL &&
+        MSG_CMSG_CLOEXEC == FASTIX_MSG_CMSG_CLOEXEC && SOL_SOCKET == FASTIX_SOL_SOCKET &&
+        SO_REUSEADDR == FASTIX_SO_REUSEADDR && SO_TYPE == FASTIX_SO_TYPE &&
+        SO_ERROR == FASTIX_SO_ERROR && SO_SNDBUF == FASTIX_SO_SNDBUF &&
+        SO_RCVBUF == FASTIX_SO_RCVBUF && SO_LINGER == FASTIX_SO_LINGER &&
+        SO_PASSCRED == FASTIX_SO_PASSCRED && SO_PEERCRED == FASTIX_SO_PEERCRED &&
+        SO_RCVTIMEO == FASTIX_SO_RCVTIMEO && SO_SNDTIMEO == FASTIX_SO_SNDTIMEO &&
+        SO_ACCEPTCONN == FASTIX_SO_ACCEPTCONN && SCM_RIGHTS == FASTIX_SCM_RIGHTS &&
+        SCM_CREDENTIALS == FASTIX_SCM_CREDENTIALS,
+    "socket ABI");
+_Static_assert(sizeof(struct pollfd) == sizeof(struct fastix_pollfd) &&
+                   sizeof(struct epoll_event) == sizeof(struct fastix_epoll_event) &&
+                   offsetof(struct epoll_event, data) ==
+                       offsetof(struct fastix_epoll_event, data) &&
+                   sizeof(struct signalfd_siginfo) == sizeof(struct fastix_signalfd_siginfo) &&
+                   POLLIN == FASTIX_POLLIN && POLLPRI == FASTIX_POLLPRI &&
+                   POLLOUT == FASTIX_POLLOUT && POLLERR == FASTIX_POLLERR &&
+                   POLLHUP == FASTIX_POLLHUP && POLLNVAL == FASTIX_POLLNVAL &&
+                   POLLRDHUP == FASTIX_POLLRDHUP && EPOLLIN == FASTIX_POLLIN &&
+                   EPOLLOUT == FASTIX_POLLOUT && EPOLLERR == FASTIX_POLLERR &&
+                   EPOLLHUP == FASTIX_POLLHUP && EPOLLRDHUP == FASTIX_POLLRDHUP &&
+                   EPOLLET == FASTIX_EPOLLET && EPOLLONESHOT == FASTIX_EPOLLONESHOT &&
+                   EPOLL_CTL_ADD == FASTIX_EPOLL_CTL_ADD && EPOLL_CTL_DEL == FASTIX_EPOLL_CTL_DEL &&
+                   EPOLL_CTL_MOD == FASTIX_EPOLL_CTL_MOD && TFD_NONBLOCK == FASTIX_TFD_NONBLOCK &&
+                   TFD_CLOEXEC == FASTIX_TFD_CLOEXEC &&
+                   TFD_TIMER_ABSTIME == FASTIX_TFD_TIMER_ABSTIME &&
+                   SFD_NONBLOCK == FASTIX_SFD_NONBLOCK && SFD_CLOEXEC == FASTIX_SFD_CLOEXEC,
+               "poll/epoll/timerfd/signalfd ABI");
 
 /* Fastix number + 1 for each Linux SYS_* number (0 = no Fastix call). */
 #define MAP(name) [SYS_##name] = FASTIX_SYS_##name + 1
@@ -318,6 +369,7 @@ static const uint16_t sysmap[] = {
     MAP(socketpair),
     MAP(bind),
     MAP(listen),
+    [SYS_accept] = FASTIX_SYS_accept4 + 1,
     MAP(accept4),
     MAP(connect),
     MAP(getsockname),
@@ -376,8 +428,9 @@ static int map_sysno(long n, uint32_t *out)
 __attribute__((visibility("hidden"))) long __fastix_syscall(long n, long a, long b, long c, long d,
                                                             long e, long f)
 {
-    const uint64_t args[6] = { (uint64_t)a, (uint64_t)b, (uint64_t)c,
-                               (uint64_t)d, (uint64_t)e, (uint64_t)f };
+    const uint64_t args[6] = { (uint64_t)a, (uint64_t)b,
+                               (uint64_t)c, n == SYS_accept ? 0u : (uint64_t)d,
+                               (uint64_t)e, (uint64_t)f };
     uint32_t fnr = 0;
     if (n == SYS_clone) {
         return fastix_clone(args);
@@ -403,6 +456,10 @@ __fastix_cp_prep(long n, const uint64_t a[6], struct fastix_cp_plan *plan, int64
     if (!map_sysno(n, &fnr)) {
         *done_res = -FASTIX_ENOSYS;
         return 0;
+    }
+    if (n == SYS_accept) {
+        uint64_t a4[6] = { a[0], a[1], a[2], 0, a[4], a[5] };
+        return fastix_syscall_cp_prep(fnr, a4, plan, done_res);
     }
     return fastix_syscall_cp_prep(fnr, a, plan, done_res);
 }

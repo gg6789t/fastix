@@ -13,6 +13,7 @@
 #include <libos/mem.h>
 #include <libos/slab.h>
 
+#include "fdobj.h"
 #include "frame.h"
 #include "futex.h"
 #include "heap.h"
@@ -20,6 +21,7 @@
 #include "sig_internal.h"
 #include "signal.h"
 #include "timer.h"
+#include "netlink.h"
 #include "ttylink.h"
 
 _Static_assert(((FASTIX_SYS_rt_sigreturn << 12) | 1) == FASTIX_SIGRETURN_MSGINFO,
@@ -222,6 +224,15 @@ static bool dequeue_signal(struct thread *t, int sig, struct fastix_siginfo *inf
         return true;
     }
     return sigq_pop_sig(&t->proc->sigq, &t->proc->pending_mask, &t->proc->sigq_count, sig, info);
+}
+
+bool sig_dequeue_set(struct thread *t, uint64_t set, struct fastix_siginfo *info)
+{
+    uint64_t avail = (t->pending_mask | t->proc->pending_mask) & set;
+    if (avail == 0) {
+        return false;
+    }
+    return dequeue_signal(t, __builtin_ctzll(avail) + 1, info);
 }
 
 /* ---- stop & continue ---- */
@@ -511,7 +522,7 @@ static void interrupt_parked_thread(struct thread *t)
     } else if (kind == PARK_FUTEX) {
         futex_cancel_wait(t);
     } else if (kind == PARK_PIPE_READ || kind == PARK_PIPE_WRITE || kind == PARK_EFD_READ ||
-               kind == PARK_EFD_WRITE) {
+               kind == PARK_EFD_WRITE || kind == PARK_TIMERFD_READ || kind == PARK_SIGNALFD_READ) {
         partial = (kind == PARK_PIPE_WRITE) ? t->io_done : 0;
         pipe_cancel_wait(t);
     }
@@ -541,8 +552,7 @@ static void interrupt_parked_thread(struct thread *t)
 
 _Static_assert(FASTIX_TFLAGS_OFF >= sizeof(seL4_IPCBuffer), "thread flags overlap seL4 IPC buffer");
 
-/* Delivery's first non-ignored signal for `t`: 0 none, 1 a user handler, 2 a default action. */
-static int first_action(const struct thread *t)
+int sig_first_action(const struct thread *t)
 {
     uint64_t avail = (t->pending_mask | t->proc->pending_mask) & ~t->sigmask;
     for (; avail != 0; avail &= avail - 1) {
@@ -574,7 +584,7 @@ static bool hold_for_window(struct thread *t)
     if (frame_read(t->ipcbuf, off, &busy, sizeof(busy)) != 0 || busy == 0) {
         return false;
     }
-    int act = first_action(t);
+    int act = sig_first_action(t);
     if (act == 1) {
         uint32_t one = 1;
         off = FASTIX_TFLAGS_OFF + offsetof(struct fastix_tflags, sig_deferred);
@@ -582,6 +592,7 @@ static bool hold_for_window(struct thread *t)
     }
     if (act != 0) {
         ttylink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
+        netlink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
     }
     return act != 2;
 }
@@ -609,6 +620,7 @@ static void kick_thread(struct thread *t)
         return; /* libfastix_sys calls procd when its window section ends */
     }
     ttylink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
+    netlink_cancel_waiter(t->proc->pid, t->tid_slot + 1u);
     seL4_UserContext regs;
     if (seL4_TCB_ReadRegisters(t->tcb.cap, 1, 0, ARCH_REGS_COUNT, &regs) != seL4_NoError) {
         return;
@@ -695,6 +707,7 @@ int sig_send_proc(struct proc *p, int sig, const struct fastix_siginfo *info)
     if (wake_sigwaiter(p, sig)) {
         return 0;
     }
+    fdobj_note_signal(p, sig);
     struct thread *target = pick_target_thread(p, sig);
     if (target != NULL) {
         kick_thread(target);
@@ -726,27 +739,9 @@ int sig_send_thread(struct thread *t, int sig, const struct fastix_siginfo *info
     if (wake_sigwaiter(t->proc, sig)) {
         return 0;
     }
+    fdobj_note_signal(t->proc, sig);
     kick_thread(t);
     return 0;
-}
-
-void sig_send_child(struct proc *parent, const struct proc *child, int cld_code, int cld_status)
-{
-    if (parent == NULL || parent->zombie) {
-        return;
-    }
-    if ((cld_code == FASTIX_CLD_STOPPED || cld_code == FASTIX_CLD_CONTINUED) &&
-        (parent->sigact[FASTIX_SIGCHLD].flags & FASTIX_SA_NOCLDSTOP) != 0) {
-        return;
-    }
-    struct fastix_siginfo info = {
-        .si_signo = FASTIX_SIGCHLD,
-        .si_code = cld_code,
-        .si_pid = child->pid,
-        .si_uid = child->uid,
-        .si_status = cld_status,
-    };
-    (void)sig_send_proc(parent, FASTIX_SIGCHLD, &info);
 }
 
 bool sig_deliver_fault(struct thread *t, int sig, int code, uint64_t fault_addr)
@@ -774,8 +769,8 @@ bool sig_check_on_return(struct thread *t, unsigned nret, const uint64_t *ret)
     if (t == NULL || t->exited || t->proc->zombie || t->proc->stopped) {
         return false;
     }
-    if (sig_next_deliverable(t) == 0) {
-        return false;
+    if (sig_next_deliverable(t) == 0 || hold_for_window(t)) {
+        return false; /* held: ppoll() changes the mask inside its window section */
     }
     seL4_UserContext regs;
     if (seL4_TCB_ReadRegisters(t->tcb.cap, 1, 0, ARCH_REGS_COUNT, &regs) != seL4_NoError) {

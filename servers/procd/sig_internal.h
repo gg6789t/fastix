@@ -34,6 +34,9 @@ void sig_discard_mask(struct list_node *q, uint64_t *mask, uint32_t *count, uint
 /* Lowest pending, unblocked signal of `t`, or 0. */
 int sig_next_deliverable(const struct thread *t);
 
+/* What delivery would do first for `t` now: 0 nothing, 1 run a handler or stop, 2 end the process. */
+int sig_first_action(const struct thread *t);
+
 /* True if `sp` is on t's alternate signal stack. */
 bool sig_on_altstack(const struct thread *t, uint64_t sp);
 

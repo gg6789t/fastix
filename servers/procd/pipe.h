@@ -39,4 +39,12 @@ void pipe_obj_setfl(uint32_t index, uint32_t flags);
 /* Pipe-end and eventfd objects alive (tests: 0 leaked objects). */
 uint64_t pipe_obj_count(void);
 
+/* Extended FD objects (timerfd, signalfd) & poll readiness (Step 7C). */
+struct fd_obj;
+uint32_t pipe_ext_register(uint32_t obj_kind, uint32_t status_flags, void *priv);
+void *pipe_ext_lookup(const struct proc *p, int32_t fd, uint32_t obj_kind, int64_t *err_out);
+uint64_t pipe_poll_obj(struct proc *p, uint32_t index); /* ready word (poll_abi.h) */
+void pipe_wait_on(struct thread *t, struct fd_obj *o, struct list_node *queue);
+void pipe_reply_io(struct thread *t, int64_t ret);
+
 #endif /* PROCD_PIPE_H */

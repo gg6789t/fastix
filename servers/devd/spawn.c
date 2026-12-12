@@ -159,7 +159,7 @@ static void drv_teardown_gen(struct drv_inst *d)
     dkobj_free(&d->cnode);
     dkobj_free(&d->bootinfo);
     dkobj_free(&d->ipcbuf);
-    for (uint32_t i = 0; i < 2; i++) {
+    for (uint32_t i = 0; i < DRV_MAX_DMA; i++) {
         dkobj_free(&d->dma[i]);
     }
     while (d->n_frames > 0) {
@@ -262,9 +262,13 @@ static int drv_build_and_run(struct drv_inst *d)
 
     /* Allocate & map DMA frames: map a copy and Move it into the driver's CSpace so
      * DRV_CAP_DMA_FRAME_i holds the mapped cap (required by seL4_ARM_Page_Clean/Invalidate). */
-    for (uint32_t i = 0; i < d->spec.dma_count && i < 2; i++) {
-        uint64_t va = (i == 0) ? DRV_VADDR_DMA_0 : DRV_VADDR_DMA_1;
-        seL4_CPtr cslot = (i == 0) ? DRV_CAP_DMA_FRAME_0 : DRV_CAP_DMA_FRAME_1;
+    static const uint64_t dma_va[DRV_MAX_DMA] = { DRV_VADDR_DMA_0, DRV_VADDR_DMA_1, DRV_VADDR_DMA_2,
+                                                  DRV_VADDR_DMA_3 };
+    static const seL4_CPtr dma_slot[DRV_MAX_DMA] = { DRV_CAP_DMA_FRAME_0, DRV_CAP_DMA_FRAME_1,
+                                                     DRV_CAP_DMA_FRAME_2, DRV_CAP_DMA_FRAME_3 };
+    for (uint32_t i = 0; i < d->spec.dma_count && i < DRV_MAX_DMA; i++) {
+        uint64_t va = dma_va[i];
+        seL4_CPtr cslot = dma_slot[i];
         if ((err = dkobj_alloc(ARCH_FRAME_OBJECT, 0, &d->dma[i])) != 0) {
             goto fail;
         }

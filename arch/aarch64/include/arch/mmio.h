@@ -21,6 +21,13 @@ static inline void arch_wmb(void)
     __asm__ volatile("dsb st" : : : "memory");
 }
 
+static inline uint8_t mmio_read8(uintptr_t addr)
+{
+    uint8_t v = *(const volatile uint8_t *)addr;
+    arch_rmb();
+    return v;
+}
+
 static inline uint32_t mmio_read32(uintptr_t addr)
 {
     uint32_t v = *(const volatile uint32_t *)addr;

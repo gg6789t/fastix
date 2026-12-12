@@ -2,13 +2,14 @@
 
 The seL4 root task and process executive (AGENTS.md 6.3 B).
 
-**Current (Phase 6):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
-into shared read-only frames, spawns isolated `devd` (Rank 20), `vfsd` (PID 2, Rank 30), and
-`ttyd` (PID 3, Rank 40), starts PID 1 from `/sbin/init` if present in `initramfs.cpio` else
-`/bin/vmtest`, and serves process lifecycle, VM (including file-backed `mmap`/`msync` over the
-unified page cache), signals, timers, threads, futex, pipes, eventfd, file-backed
-`execve`/`posix_spawn_fast`, `reboot`/`sysinfo`/`getgroups`/`setgroups`, and downward Rank
-20/30/40 → Rank 10 server control calls in a single-threaded event loop.
+**Current (Phase 7A–7C):** procd boots, switches to its own two-level CSpace, copies `initramfs.cpio`
+into shared read-only frames, spawns isolated `devd` (Rank 20), `vfsd` (PID 2, Rank 30),
+`ttyd` (PID 3, Rank 40), and `netd` (PID 4, Rank 40), starts PID 1 from `/sbin/init` if present in
+`initramfs.cpio` else `/bin/vmtest`, and serves process lifecycle, VM (including file-backed
+`mmap`/`msync` over the unified page cache), signals, timers, threads, futex, pipes (up to 128),
+`eventfd2`, `timerfd_*`, `signalfd4`, file-backed `execve`/`posix_spawn_fast`,
+`reboot`/`sysinfo`/`getgroups`/`setgroups`, and downward Rank 20/30/40 → Rank 10 server control
+calls in a single-threaded event loop.
 
 - **IPC operations:**
   - Process & thread: `exit` (thread), `exit_group`, `fork`, `vfork`, `posix_spawn_fast`, `execve`
@@ -38,9 +39,11 @@ unified page cache), signals, timers, threads, futex, pipes, eventfd, file-backe
     `MSYNC`), `FASTIX_SRV_OBJ_RELEASE`, `FASTIX_SRV_OBJ_SETFL`, `FASTIX_SRV_INITRAMFS_INFO`,
     `FASTIX_SRV_GET_DRV_EP`, `FASTIX_SRV_PCACHE_{ALLOC,FREE,INVALIDATE,WRPROTECT,DMA_BEGIN,DMA_END}`,
     and `procfs` queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
-  - From `ttyd` (`FASTIX_SRVID_TTYD`, rank 40 → 10, `ttylink.c`): `FASTIX_SRV_TTYD_SIGNAL_PGID`,
-    `FASTIX_SRV_TTYD_SIGNAL_SID`, `FASTIX_SRV_TTYD_PGID_IN_SID`, `FASTIX_SRV_TTYD_SET_TIMER`,
-    and `FASTIX_SRV_TTYD_GET_VFS_EP`.
+  - From `ttyd` (`FASTIX_SRVID_TTYD`, rank 40 → 10, `ttylink.c`): `FASTIX_SRV_TTY_*` and
+    `FASTIX_SRV_GET_DRV_EP` (`UART` only).
+  - From `netd` (`FASTIX_SRVID_NETD`, rank 40 → 10, `netlink.c`): `FASTIX_SRV_GET_DRV_EP`
+    (`VIRTIO_NET` only), `FASTIX_SRV_NET_{POLL_CANCEL,SET_TIMER,SIGNAL_PID,POLL_PROCD}`; shares
+    the 4 KB `tty_ready_frame` (`FASTIX_TTY_READY_VADDR`, RW in `ttyd`, RO in `netd`).
   - With `FASTIX_TEST_HOOKS`: test labels in `fastix/abi.h` (ping, stats, vm stats, last kill, ipc
     count, spawn, get driver endpoint).
 - **Faults:** VM faults resolve demand-zero, COW, sole-owner upgrade, and shared pages; unhandled
@@ -66,8 +69,9 @@ unified page cache), signals, timers, threads, futex, pipes, eventfd, file-backe
   - `timer.c` (+ `ticker.c`, kept on `qemu-arm-virt` per `docs/adr/0002-timer.md`): sleeps, `ITIMER_REAL`, POSIX interval timers, driven by a suspended-when-idle 1 ms
     MCS ticker signaling a notification bound to procd's main thread.
   - `futex.c`: 64-bucket private/shared futex hash waitqueues, timeouts, robust list exit walk.
-  - `pipe.c`: 64 KB SPSC-ring pipes (17 pooled frames each, `PIPE_BUF` atomicity) and `eventfd2`;
-    one numbered object per open file description, kept alive while a thread waits on it.
+  - `pipe.c`, `fdobj.c`: 64 KB SPSC-ring pipes (up to 128 active, 17 pooled frames each),
+    `eventfd2`, `timerfd_*`, and `signalfd4`; one numbered object per OFD, kept alive while a
+    thread waits on it, signaling `netd` asynchronously on readiness transitions.
   - `vfslink.c`: the vfsd link (docs/adr/0003): starts vfsd, one client record per process (I/O
     window, procinfo and FD-export page mapped into vfsd), the work queue, and holding a new
     program's first thread until vfsd has set up its FD table.

@@ -170,6 +170,14 @@ void fs_stat_ofd(const struct ofd *o, struct fastix_stat *st)
         devfs_stat_tty_obj(o->obj, st);
         return;
     }
+    if (o->owner == FASTIX_OWNER_NETD) {
+        memset(st, 0, sizeof(*st));
+        st->st_ino = o->obj;
+        st->st_mode = FASTIX_S_IFSOCK | 0777u;
+        st->st_nlink = 1;
+        st->st_blksize = FASTIX_PAGE_SIZE;
+        return;
+    }
     memset(st, 0, sizeof(*st));
     st->st_ino = o->obj;
     st->st_mode = 0600u | (o->kind == FASTIX_OBJ_PIPE ? FASTIX_S_IFIFO : 0u);

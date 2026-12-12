@@ -16,8 +16,10 @@
 #include <libos/kprint.h>
 #include <libos/mem.h>
 
+#include "fdobj.h"
 #include "kobj.h"
 #include "proc.h"
+#include "server_internal.h"
 #include "sys_misc.h"
 #include "vdso.h"
 #include "vmspace.h"
@@ -357,14 +359,56 @@ static int do_reboot(const struct proc *p, uint64_t magic1, uint64_t magic2, uin
     return 0;
 }
 
+static int start_timerfd_create(struct call *c)
+{
+    return fdobj_sys_timerfd_create(c->t, (int)c->arg[0], (uint32_t)c->arg[1]);
+}
+
+static enum outcome do_signalfd4(struct call *c)
+{
+    struct reply_obj *rep = NULL;
+    bool parked = false;
+    if ((int32_t)c->arg[0] == -1) {
+        int err = take_reply(&rep);
+        if (err != 0) {
+            c->ret[0] = (uint64_t)(int64_t)err;
+            return OUT_REPLY;
+        }
+        c->t->park_reply = rep;
+        c->t->park_kind = PARK_VFS;
+    }
+    int64_t r = fdobj_sys_signalfd4(c->t, (int32_t)c->arg[0], c->arg[1], c->arg[2],
+                                    (uint32_t)c->arg[3], &parked);
+    if (parked) {
+        return OUT_PARKED;
+    }
+    if (rep != NULL) {
+        c->t->park_reply = NULL;
+        c->t->park_kind = PARK_NONE;
+        untake_reply(rep);
+    }
+    c->ret[0] = (uint64_t)r;
+    return OUT_REPLY;
+}
+
 bool sys_misc_dispatch(struct call *c, enum outcome *out)
 {
+    if (c->label == FASTIX_SYS_timerfd_create) {
+        *out = park_for_vfs(c, start_timerfd_create);
+        return true;
+    }
+    if (c->label == FASTIX_SYS_signalfd4) {
+        *out = do_signalfd4(c);
+        return true;
+    }
     int64_t r;
     struct proc *p = c->p;
     const uint64_t *a = c->arg;
     /* clang-format off */
     switch (c->label) {
     case FASTIX_SYS_clock_gettime:     r = do_clock_gettime(c); break;
+    case FASTIX_SYS_timerfd_settime:   r = fdobj_sys_timerfd_settime(p, (int32_t)a[0], (uint32_t)a[1], a[2], a[3]); break;
+    case FASTIX_SYS_timerfd_gettime:   r = fdobj_sys_timerfd_gettime(p, (int32_t)a[0], a[1]); break;
     case FASTIX_SYS_uname:             r = do_uname(p, a[0]); break;
     case FASTIX_SYS_sethostname:       r = do_setname(p, sys_hostname, a[0], a[1]); break;
     case FASTIX_SYS_setdomainname:     r = do_setname(p, sys_domainname, a[0], a[1]); break;

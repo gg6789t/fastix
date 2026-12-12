@@ -2,6 +2,8 @@
 #include <fastix/cspace.h>
 #include <fastix/errno.h>
 #include <fastix/mman.h>
+#include <fastix/net_proto.h>
+#include <fastix/poll_abi.h>
 #include <fastix/tty_proto.h>
 #include <fastix/vdso.h>
 #include <fastix_sys/sys.h>
@@ -16,6 +18,8 @@
 #define NOFILE         FASTIX_DEFAULT_NOFILE
 #define FD_FLAGS       (FASTIX_O_ACCMODE | FASTIX_O_APPEND | FASTIX_O_NONBLOCK)
 #define TTYD_REL_Q_CAP 256u
+/* Every socket and epoll object can wait here at once (one process exits with all of them). */
+#define NETD_REL_Q_CAP (FASTIX_NETD_MAX_SOCKS + FASTIX_NETD_MAX_EPOLLS)
 
 static struct client *clients; /* FASTIX_VFS_MAX_CLIENTS, demand-paged */
 static struct slab_cache ofd_cache;
@@ -23,6 +27,9 @@ static struct vnode *root_vnode;
 static uint64_t n_clients;
 static uint32_t ttyd_rel_q[TTYD_REL_Q_CAP];
 static uint32_t ttyd_rel_head, ttyd_rel_tail, ttyd_rel_len;
+static uint32_t netd_rel_q[NETD_REL_Q_CAP];
+static uint32_t netd_rel_head, netd_rel_tail, netd_rel_len;
+static struct ofd *netd_pins[FASTIX_NETD_MAX_PINS];
 
 int clients_init(struct vnode *root)
 {
@@ -75,6 +82,15 @@ struct client *client_find_pid(uint32_t pid)
         }
     }
     return NULL;
+}
+
+struct client *client_find_slot(uint32_t slot, uint32_t pid)
+{
+    if (slot >= FASTIX_VFS_MAX_CLIENTS) {
+        return NULL;
+    }
+    struct client *c = &clients[slot];
+    return (c->used && c->pid == pid) ? c : NULL;
 }
 
 static const struct fastix_procinfo *info_of(const struct client *c)
@@ -162,8 +178,8 @@ static uint32_t export_word(const struct ofd *o)
     if (o->owner == FASTIX_OWNER_PROCD) {
         return fastix_fdexp_obj(FASTIX_OWNER_PROCD, o->obj);
     }
-    if (o->owner == FASTIX_OWNER_TTYD) {
-        uint32_t w = fastix_fdexp_obj(FASTIX_OWNER_TTYD, o->obj);
+    if (o->owner == FASTIX_OWNER_TTYD || o->owner == FASTIX_OWNER_NETD) {
+        uint32_t w = fastix_fdexp_obj(o->owner, o->obj);
         return (o->flags & FASTIX_O_NONBLOCK) != 0 ? (w | FASTIX_FDEXP_NONBLOCK) : w;
     }
     return fastix_fdexp_obj(FASTIX_OWNER_VFSD, 0);
@@ -232,9 +248,23 @@ static void ttyd_queue_release(uint32_t obj)
     seL4_Signal(fastix_cptr_l1(FASTIX_CAP_TTYD_EP));
 }
 
+static void netd_queue_release(uint32_t obj)
+{
+    if (netd_rel_len < NETD_REL_Q_CAP) {
+        netd_rel_q[netd_rel_head] = obj;
+        netd_rel_head = (netd_rel_head + 1u) % NETD_REL_Q_CAP;
+        netd_rel_len++;
+    }
+    seL4_Signal(fastix_cptr_l1(FASTIX_CAP_NETD_EP));
+}
+
 void ofd_put(struct ofd *o)
 {
     if (--o->refs != 0) {
+        if (o->owner == FASTIX_OWNER_NETD && o->pin_refs > 0 && o->refs == o->pin_refs) {
+            /* All external FDs closed; signal netd so SCM_RIGHTS cycle GC can run. */
+            seL4_Signal(fastix_cptr_l1(FASTIX_CAP_NETD_EP));
+        }
         return;
     }
     if (o->owner == FASTIX_OWNER_PROCD) {
@@ -242,6 +272,8 @@ void ofd_put(struct ofd *o)
         (void)procd_call(FASTIX_SRV_OBJ_RELEASE, 1, &obj);
     } else if (o->owner == FASTIX_OWNER_TTYD) {
         ttyd_queue_release(o->obj);
+    } else if (o->owner == FASTIX_OWNER_NETD) {
+        netd_queue_release(o->obj);
     } else {
         vnode_put(o->v);
     }
@@ -321,7 +353,7 @@ static int64_t setfl(struct ofd *o, uint64_t arg)
     if (o->owner == FASTIX_OWNER_PROCD) {
         uint64_t mr[2] = { o->obj, o->flags };
         (void)procd_call(FASTIX_SRV_OBJ_SETFL, 2, mr);
-    } else if (o->owner == FASTIX_OWNER_TTYD) {
+    } else if (o->owner == FASTIX_OWNER_TTYD || o->owner == FASTIX_OWNER_NETD) {
         refresh_tty_exports(o);
     }
     return 0;
@@ -534,4 +566,99 @@ unsigned client_ttyd_poll_rel(uint32_t out[4])
         ttyd_rel_len--;
     }
     return n;
+}
+
+int64_t client_netd_install(uint32_t slot, uint32_t pid, uint32_t net_obj, uint32_t flags)
+{
+    struct client *c = client_find_slot(slot, pid);
+    if (c == NULL) {
+        return -FASTIX_ESRCH;
+    }
+    struct ofd *o = slab_alloc(&ofd_cache);
+    if (o == NULL) {
+        return -FASTIX_ENOMEM;
+    }
+    *o = (struct ofd){
+        .refs = 1,
+        .flags = (flags & FD_FLAGS) | FASTIX_O_RDWR,
+        .owner = FASTIX_OWNER_NETD,
+        .obj = net_obj,
+    };
+    int fd = fd_install(c, o, 0, (flags & FASTIX_O_CLOEXEC) != 0);
+    if (fd < 0) {
+        slab_free(&ofd_cache, o);
+    }
+    return fd;
+}
+
+unsigned client_netd_poll_rel(uint32_t out[4])
+{
+    unsigned n = 0;
+    while (n < 4u && netd_rel_len > 0) {
+        out[n++] = netd_rel_q[netd_rel_tail];
+        netd_rel_tail = (netd_rel_tail + 1u) % NETD_REL_Q_CAP;
+        netd_rel_len--;
+    }
+    return n;
+}
+
+int64_t client_netd_pin_fd(uint32_t slot, uint32_t pid, int64_t fd, uint32_t *owner_out,
+                           uint32_t *obj_out)
+{
+    struct client *c = client_find_slot(slot, pid);
+    if (c == NULL) {
+        return -FASTIX_ESRCH;
+    }
+    struct ofd *o = fd_get(c, fd);
+    if (o == NULL) {
+        return -FASTIX_EBADF;
+    }
+    for (uint32_t i = 0; i < FASTIX_NETD_MAX_PINS; i++) {
+        if (netd_pins[i] == NULL) {
+            o->refs++;
+            o->pin_refs++;
+            netd_pins[i] = o;
+            *owner_out = o->owner;
+            *obj_out = o->obj;
+            return (int64_t)(i + 1u);
+        }
+    }
+    return -FASTIX_ENFILE;
+}
+
+int64_t client_netd_install_pinned(uint32_t slot, uint32_t pid, uint32_t pin_id, bool cloexec)
+{
+    struct client *c = client_find_slot(slot, pid);
+    if (c == NULL) {
+        return -FASTIX_ESRCH;
+    }
+    if (pin_id == 0 || pin_id > FASTIX_NETD_MAX_PINS || netd_pins[pin_id - 1u] == NULL) {
+        return -FASTIX_EINVAL;
+    }
+    struct ofd *o = netd_pins[pin_id - 1u];
+    o->refs++;
+    int fd = fd_install(c, o, 0, cloexec);
+    if (fd < 0) {
+        o->refs--;
+    }
+    return fd;
+}
+
+void client_netd_unpin(uint32_t pin_id)
+{
+    if (pin_id == 0 || pin_id > FASTIX_NETD_MAX_PINS || netd_pins[pin_id - 1u] == NULL) {
+        return;
+    }
+    struct ofd *o = netd_pins[pin_id - 1u];
+    netd_pins[pin_id - 1u] = NULL;
+    o->pin_refs--;
+    ofd_put(o);
+}
+
+uint32_t client_netd_pin_refs(uint32_t pin_id)
+{
+    if (pin_id == 0 || pin_id > FASTIX_NETD_MAX_PINS || netd_pins[pin_id - 1u] == NULL) {
+        return 0;
+    }
+    return netd_pins[pin_id - 1u]->refs;
 }

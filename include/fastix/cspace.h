@@ -28,6 +28,7 @@
 #define FASTIX_CAP_PCACHE_XFER    15 /* vfsd only: transient frame cap for direct block DMA */
 #define FASTIX_CAP_RINGS_L1_FIRST 16 /* 16..47 first 32 per-FD ring notifications */
 #define FASTIX_CAP_RINGS_L1_LAST  47
+#define FASTIX_CAP_DRV_NET        48 /* virtio_net driver service endpoint */
 #define FASTIX_CAP_RINGS_CNODE    62 /* level-2 CNode for more ring notifications */
 #define FASTIX_CAP_THREAD_CNODE   63 /* level-2 CNode for per-thread caps */
 
@@ -47,6 +48,12 @@
 static inline uint64_t fastix_cptr_l1(uint32_t slot)
 {
     return (uint64_t)slot << FASTIX_CSPACE_L2_BITS;
+}
+
+static inline uint32_t fastix_cap_drv_slot(uint32_t kind)
+{
+    uint32_t base_n = FASTIX_CAP_DRV_LAST - FASTIX_CAP_DRV_FIRST + 1u;
+    return kind < base_n ? FASTIX_CAP_DRV_FIRST + kind : FASTIX_CAP_DRV_NET + (kind - base_n);
 }
 
 static inline uint64_t fastix_cptr_thread_ep(uint32_t tid_slot)

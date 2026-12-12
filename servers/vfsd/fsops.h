@@ -61,6 +61,8 @@ int64_t fs_utimensat(struct client *c, const uint64_t a[6]);
 int64_t fs_fchown(struct client *c, const uint64_t a[6]);
 int64_t fs_fchownat(struct client *c, const uint64_t a[6]);
 int64_t fs_getrandom(struct client *c, const uint64_t a[6]);
+int64_t fs_netd_bind_sock(uint32_t slot, uint32_t pid, uint64_t path_u, uint64_t *key_out);
+int64_t fs_netd_resolve_sock(uint32_t slot, uint32_t pid, uint64_t path_u, uint64_t *key_out);
 
 /* Shared across fs_*.c: path walk, stat of an open file, chmod of a vnode. */
 int64_t fs_walk_at(struct client *c, int64_t dirfd, uint64_t path_u, unsigned flags,

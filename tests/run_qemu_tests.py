@@ -50,6 +50,11 @@ def qemu_command(build_dir, disk_path=None):
     ]
     if cfg.get("virtio_rng"):
         cmd += ["-device", "virtio-rng-device"]
+    if cfg.get("virtio_net"):
+        cmd += [
+            "-netdev", "user,id=net0,restrict=on",
+            "-device", "virtio-net-device,netdev=net0",
+        ]
     temp_disk = None
     if cfg.get("virtio_blk") or disk_path is not None:
         if disk_path is None:

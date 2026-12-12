@@ -38,6 +38,8 @@ enum park_kind {
     PARK_PIPE_WRITE,
     PARK_EFD_READ,
     PARK_EFD_WRITE,
+    PARK_TIMERFD_READ,
+    PARK_SIGNALFD_READ,
     PARK_WAITID,  /* waitid: wait_pid/wait_options as wait4, wait_status_ptr = siginfo pointer */
     PARK_SIGWAIT, /* rt_sigtimedwait */
     PARK_VFS, /* waits for a vfsd work item (fork, spawn, pipe2, eventfd2, exec_load, mmap, msync) */

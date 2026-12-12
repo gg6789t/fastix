@@ -168,6 +168,7 @@ struct fastix_dirent64 {
 #define FASTIX_EXT2_SUPER_MAGIC 0x0000EF53ULL
 #define FASTIX_PROC_SUPER_MAGIC 0x00009FA0ULL
 #define FASTIX_PIPEFS_MAGIC     0x50495045ULL
+#define FASTIX_SOCKFS_MAGIC     0x534F434BULL
 
 /* Matches musl/Linux AArch64 struct statfs (120 bytes). */
 struct fastix_statfs {

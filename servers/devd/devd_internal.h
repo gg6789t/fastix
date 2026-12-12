@@ -60,7 +60,7 @@ struct drv_inst {
     struct kobj irq_ntfn;
     struct kobj ipcbuf;
     struct kobj bootinfo;
-    struct kobj dma[2];
+    struct kobj dma[DRV_MAX_DMA];
     seL4_CPtr fault_ep_badged;
 
     struct kobj pts[DEVD_MAX_DRV_PTS];

@@ -134,6 +134,40 @@ static void t_tty(void)
     vmtest_report("musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak", ok);
 }
 
+/* Runs libc_unix twice and checks procd, vfsd, and netd (0 socks/waiters/pins, gc_broken>=1). */
+static void t_unix(void)
+{
+    static struct run r;
+    const char *want = "libc_unix: 42 checks, 0 failed\n";
+    bool ok = run_capture("/bin/libc_unix", &r) && expect(&r, want, 0);
+    struct vm_test_stats pbefore = vmtest_get_stats();
+    struct vfs_counts vbefore = v_counts();
+    ok &= run_capture("/bin/libc_unix", &r) && expect(&r, want, 0);
+    uint64_t more[FASTIX_CALL_MORE] = { 0 };
+    int64_t nrc = fastix_net(FASTIX_NET_TEST_STATS, 0, NULL, more);
+    ok &= nrc == 0 && more[0] == 0 && more[1] == 0 && more[2] == 0 && more[3] >= 1u;
+    ok &= v_same_counts(vbefore, v_counts()) && vmtest_same_stats(pbefore, vmtest_get_stats());
+    vmtest_report("musl_unix_sockets_scm_rights_peercred_cycle_gc_zero_leak", ok);
+}
+
+/* Runs libc_poll twice and verifies 0 leaks across procd, vfsd, ttyd, and netd. */
+static void t_poll(void)
+{
+    static struct run r;
+    const char *want = "libc_poll: 68 checks, 0 failed\n";
+    bool ok = run_capture("/bin/libc_poll", &r) && expect(&r, want, 0);
+    struct vm_test_stats pbefore = vmtest_get_stats();
+    struct vfs_counts vbefore = v_counts();
+    ok &= run_capture("/bin/libc_poll", &r) && expect(&r, want, 0);
+    uint64_t more[FASTIX_CALL_MORE] = { 0 };
+    int64_t nrc = fastix_net(FASTIX_NET_TEST_STATS, 0, NULL, more);
+    ok &= nrc == 0 && more[0] == 0 && more[1] == 0 && more[2] == 0;
+    int64_t trc = fastix_tty(FASTIX_TTY_TEST_STATS, 0, NULL, more);
+    ok &= trc == 0 && more[0] == 0 && more[1] == 0;
+    ok &= v_same_counts(vbefore, v_counts()) && vmtest_same_stats(pbefore, vmtest_get_stats());
+    vmtest_report("musl_poll_select_epoll_timerfd_signalfd_338fd_stress_zero_leak", ok);
+}
+
 void run_libc_tests(void)
 {
     t_program("musl_hello_printf_long_double_zero_leak", "/bin/libc_hello",
@@ -154,4 +188,6 @@ void run_libc_tests(void)
               "libc_groups: 29 checks, 0 failed\n");
     t_fdcache();
     t_tty();
+    t_unix();
+    t_poll();
 }

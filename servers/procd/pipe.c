@@ -10,6 +10,7 @@
 #include <fastix/config.h>
 #include <fastix/errno.h>
 #include <fastix/pipe_abi.h>
+#include <fastix/poll_abi.h>
 #include <fastix/ring.h>
 #include <fastix/signal_abi.h>
 #include <fastix/fs_abi.h>
@@ -21,8 +22,10 @@
 #include <libos/slab.h>
 
 #include "cspace.h"
+#include "fdobj.h"
 #include "frame.h"
 #include "heap.h"
+#include "netlink.h"
 #include "pipe.h"
 #include "reply.h"
 #include "signal.h"
@@ -37,6 +40,8 @@ enum fdobj_kind {
     FDOBJ_PIPE_RD = 1,
     FDOBJ_PIPE_WR = 2,
     FDOBJ_EVENTFD = 3,
+    FDOBJ_TIMERFD = 4,
+    FDOBJ_SIGNALFD = 5,
 };
 
 struct pipe_obj {
@@ -47,12 +52,14 @@ struct pipe_obj {
     struct frame *frames[PIPE_RING_PAGES];
     seL4_CPtr map_caps[PIPE_RING_PAGES];
     struct fastix_ring_hdr *ring;
+    uint32_t in_seq, out_seq; /* data arrivals and reads so far (fastix/poll_abi.h ready word) */
     struct list_node rd_waiters;
     struct list_node wr_waiters;
 };
 
 struct eventfd_obj {
     uint64_t counter;
+    uint32_t in_seq, out_seq;
     struct list_node rd_waiters;
     struct list_node wr_waiters;
 };
@@ -67,13 +74,14 @@ struct fd_obj {
     union {
         struct pipe_obj *pipe;
         struct eventfd_obj *efd;
+        void *ext;
     } u;
 };
 
 static struct slab_cache fdobj_cache, pipe_cache, efd_cache;
 static struct fd_obj *objs[FASTIX_PROCD_MAX_FDOBJS]; /* index 0 is never used */
 static uint32_t next_obj = 1;
-static uint64_t pipe_slot_bits;      /* 64 active pipe VA slots */
+static uint64_t pipe_slot_bits[2];   /* 128 active pipe VA slots */
 static uint8_t io_buf[IO_CHUNK_MAX]; /* single-threaded procd scratch copy buffer */
 
 void pipe_module_init(void)
@@ -104,21 +112,33 @@ static void pipe_obj_destroy(struct pipe_obj *po)
             po->frames[i] = NULL;
         }
     }
-    pipe_slot_bits &= ~(1ULL << po->slot);
+    pipe_slot_bits[po->slot / 64u] &= ~(1ULL << (po->slot % 64u));
     slab_free(&pipe_cache, po);
+}
+
+static uint32_t pipe_slot_alloc(void)
+{
+    for (uint32_t w = 0; w < 2u; w++) {
+        if (~pipe_slot_bits[w] != 0) {
+            uint32_t slot = w * 64u + (uint32_t)__builtin_ctzll(~pipe_slot_bits[w]);
+            pipe_slot_bits[w] |= 1ULL << (slot % 64u);
+            return slot;
+        }
+    }
+    return UINT32_MAX;
 }
 
 static int pipe_obj_create(struct pipe_obj **out)
 {
-    if (~pipe_slot_bits == 0) {
+    uint32_t slot = pipe_slot_alloc();
+    if (slot == UINT32_MAX) {
         return -FASTIX_ENFILE;
     }
-    uint32_t slot = (uint32_t)__builtin_ctzll(~pipe_slot_bits);
     struct pipe_obj *po = slab_alloc(&pipe_cache);
     if (po == NULL) {
+        pipe_slot_bits[slot / 64u] &= ~(1ULL << (slot % 64u));
         return -FASTIX_ENOMEM;
     }
-    pipe_slot_bits |= 1ULL << slot;
     po->slot = slot;
     po->readers = 1;
     po->writers = 1;
@@ -187,6 +207,16 @@ static void reply_io(struct thread *t, int64_t ret)
     reply_send(rep, 1, mr);
 }
 
+void pipe_wait_on(struct thread *t, struct fd_obj *o, struct list_node *queue)
+{
+    wait_on(t, o, queue);
+}
+
+void pipe_reply_io(struct thread *t, int64_t ret)
+{
+    reply_io(t, ret);
+}
+
 static void pipe_send_sigpipe(struct thread *t)
 {
     struct fastix_siginfo info = { .si_signo = FASTIX_SIGPIPE, .si_code = FASTIX_SI_USER };
@@ -204,6 +234,7 @@ static int read_buf_check(struct thread *t, const struct pipe_obj *po, uint64_t 
 static void pipe_wake_readers(struct pipe_obj *po)
 {
     struct list_node *n, *tmp;
+    po->in_seq++;
     LIST_FOREACH_SAFE(n, tmp, &po->rd_waiters)
     {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
@@ -227,11 +258,13 @@ static void pipe_wake_readers(struct pipe_obj *po)
             reply_io(t, 0); /* EOF */
         }
     }
+    netlink_signal_procd_wake();
 }
 
 static void pipe_wake_writers(struct pipe_obj *po)
 {
     struct list_node *n, *tmp;
+    po->out_seq++;
     LIST_FOREACH_SAFE(n, tmp, &po->wr_waiters)
     {
         struct thread *t = LIST_ENTRY(n, struct thread, io_link);
@@ -272,6 +305,7 @@ static void pipe_wake_writers(struct pipe_obj *po)
             }
         }
     }
+    netlink_signal_procd_wake();
 }
 
 static void efd_wake_readers(struct eventfd_obj *efd)
@@ -295,6 +329,7 @@ static void efd_wake_readers(struct eventfd_obj *efd)
         err = vms_write_user(t->proc->vs, t->io_buf_u, &val, sizeof(val));
         reply_io(t, err != 0 ? err : (int64_t)sizeof(val));
     }
+    netlink_signal_procd_wake();
 }
 
 static void efd_wake_writers(struct eventfd_obj *efd)
@@ -308,12 +343,14 @@ static void efd_wake_writers(struct eventfd_obj *efd)
             continue;
         }
         efd->counter += add;
+        efd->in_seq++;
         list_remove(n);
         reply_io(t, (int64_t)sizeof(add));
     }
     if (efd->counter > 0) {
         efd_wake_readers(efd);
     }
+    netlink_signal_procd_wake();
 }
 
 /* ---- objects referenced by vfsd ---- */
@@ -339,6 +376,10 @@ static void fdobj_maybe_free(struct fd_obj *o)
     }
     if (o->kind == FDOBJ_EVENTFD) {
         slab_free(&efd_cache, o->u.efd);
+    } else if (o->kind == FDOBJ_TIMERFD) {
+        fdobj_destroy(FASTIX_OBJ_TIMERFD, o->u.ext);
+    } else if (o->kind == FDOBJ_SIGNALFD) {
+        fdobj_destroy(FASTIX_OBJ_SIGNALFD, o->u.ext);
     } else if (--o->u.pipe->objs == 0) {
         pipe_obj_destroy(o->u.pipe);
     }
@@ -382,7 +423,8 @@ uint64_t pipe_obj_count(void)
 void pipe_cancel_wait(struct thread *t)
 {
     if (t->park_kind == PARK_PIPE_READ || t->park_kind == PARK_PIPE_WRITE ||
-        t->park_kind == PARK_EFD_READ || t->park_kind == PARK_EFD_WRITE) {
+        t->park_kind == PARK_EFD_READ || t->park_kind == PARK_EFD_WRITE ||
+        t->park_kind == PARK_TIMERFD_READ || t->park_kind == PARK_SIGNALFD_READ) {
         list_remove(&t->io_link);
         wait_done(t);
     }
@@ -559,6 +601,7 @@ static int64_t efd_read(struct thread *t, struct fd_obj *o, uint64_t buf_u, uint
     }
     uint64_t val = (o->status_flags & FASTIX_EFD_SEMAPHORE) ? 1ULL : efd->counter;
     efd->counter -= val;
+    efd->out_seq++;
     err = vms_write_user(t->proc->vs, buf_u, &val, sizeof(val));
     efd_wake_writers(efd);
     return err != 0 ? err : (int64_t)sizeof(val);
@@ -578,6 +621,10 @@ int64_t pipe_sys_read(struct thread *t, int32_t fd, uint64_t buf_u, uint64_t len
     }
     if (o->kind == FDOBJ_EVENTFD) {
         return efd_read(t, o, buf_u, len, park_out);
+    }
+    if (o->kind == FDOBJ_TIMERFD || o->kind == FDOBJ_SIGNALFD) {
+        uint32_t k = o->kind == FDOBJ_TIMERFD ? FASTIX_OBJ_TIMERFD : FASTIX_OBJ_SIGNALFD;
+        return fdobj_read(t, o, k, o->u.ext, o->status_flags, buf_u, len, park_out);
     }
     return -FASTIX_EBADF; /* write end */
 }
@@ -669,6 +716,7 @@ static int64_t efd_write(struct thread *t, struct fd_obj *o, uint64_t buf_u, uin
         return 0;
     }
     efd->counter += val;
+    efd->in_seq++;
     efd_wake_readers(efd);
     return (int64_t)sizeof(val);
 }
@@ -689,4 +737,62 @@ int64_t pipe_sys_write(struct thread *t, int32_t fd, uint64_t buf_u, uint64_t le
         return efd_write(t, o, buf_u, len, park_out);
     }
     return -FASTIX_EBADF; /* read end */
+}
+
+uint32_t pipe_ext_register(uint32_t obj_kind, uint32_t status_flags, void *priv)
+{
+    enum fdobj_kind k = obj_kind == FASTIX_OBJ_TIMERFD ? FDOBJ_TIMERFD : FDOBJ_SIGNALFD;
+    struct fd_obj *o = fdobj_new(k, status_flags);
+    if (o == NULL) {
+        return 0;
+    }
+    o->u.ext = priv;
+    return o->index;
+}
+
+void *pipe_ext_lookup(const struct proc *p, int32_t fd, uint32_t obj_kind, int64_t *err_out)
+{
+    uint32_t owner = 0;
+    struct fd_obj *o = obj_from_fd(p, fd, err_out, &owner);
+    if (o == NULL) {
+        if (*err_out == -FASTIX_ESTALEFD) {
+            *err_out = -FASTIX_EINVAL;
+        }
+        return NULL;
+    }
+    enum fdobj_kind want = obj_kind == FASTIX_OBJ_TIMERFD ? FDOBJ_TIMERFD : FDOBJ_SIGNALFD;
+    if (o->kind != want) {
+        *err_out = -FASTIX_EINVAL;
+        return NULL;
+    }
+    return o->u.ext;
+}
+
+uint64_t pipe_poll_obj(struct proc *p, uint32_t index)
+{
+    struct fd_obj *o = index < FASTIX_PROCD_MAX_FDOBJS ? objs[index] : NULL;
+    if (o == NULL) {
+        return FASTIX_POLLNVAL;
+    }
+    if (o->kind == FDOBJ_TIMERFD || o->kind == FDOBJ_SIGNALFD) {
+        uint32_t k = o->kind == FDOBJ_TIMERFD ? FASTIX_OBJ_TIMERFD : FASTIX_OBJ_SIGNALFD;
+        return fdobj_poll(p, k, o->u.ext);
+    }
+    if (o->kind == FDOBJ_EVENTFD) {
+        const struct eventfd_obj *e = o->u.efd;
+        uint32_t ev = (e->counter > 0 ? FASTIX_POLLIN : 0u) |
+                      (e->counter < UINT64_MAX - 1ULL ? FASTIX_POLLOUT : 0u);
+        return fastix_ready_make(ev, e->in_seq, e->out_seq);
+    }
+    const struct pipe_obj *po = o->u.pipe;
+    uint32_t ev;
+    if (o->kind == FDOBJ_PIPE_RD) {
+        ev = (ring_used(po->ring) > 0 ? FASTIX_POLLIN : 0u) |
+             (po->writers == 0 ? FASTIX_POLLHUP : 0u);
+    } else if (po->readers == 0) {
+        ev = FASTIX_POLLERR;
+    } else { /* writable means a PIPE_BUF write would not block */
+        ev = ring_free(po->ring) >= FASTIX_PIPE_BUF ? FASTIX_POLLOUT : 0u;
+    }
+    return fastix_ready_make(ev, po->in_seq, po->out_seq);
 }

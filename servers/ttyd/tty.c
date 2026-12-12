@@ -7,6 +7,7 @@
 
 #include <fastix/errno.h>
 #include <fastix/fs_abi.h>
+#include <fastix/poll_abi.h>
 #include <fastix/signal_abi.h>
 #include <fastix/tty_proto.h>
 #include <fastix/vfs_proto.h>
@@ -31,20 +32,13 @@ struct tty_dev {
     uint32_t slave_refs;
     uint32_t session_id;
     uint32_t fg_pgid;
+    uint32_t in_seen, out_seen;          /* buffer levels at the last tty_sync_ready() */
+    uint32_t in_seq, in_free_seq;        /* input arrived / input read (ready words) */
+    uint32_t out_seq_data, out_free_seq; /* output arrived / output read */
 };
 
 static struct tty_dev ttys[TTY_COUNT];
 static uint32_t pts_mask;
-
-void tty_init(void)
-{
-    memset(ttys, 0, sizeof(ttys));
-    ttys[0].active = true;
-    ttys[0].is_console = true;
-    ttys[0].gen = 1;
-    ldisc_init(&ttys[0].ld);
-    pts_mask = 0;
-}
 
 static uint32_t pty_master_slot(uint32_t pty_idx)
 {
@@ -54,6 +48,75 @@ static uint32_t pty_master_slot(uint32_t pty_idx)
 static uint32_t pty_slave_slot(uint32_t pty_idx)
 {
     return 3u + 2u * pty_idx;
+}
+
+static void tty_publish_slot(uint32_t ep_slot, uint64_t word)
+{
+    if (ep_slot >= FASTIX_TTY_READY_SLOTS) {
+        return;
+    }
+    struct fastix_tty_ready_page *pg =
+        (struct fastix_tty_ready_page *)(uintptr_t)FASTIX_TTY_READY_VADDR;
+    uint64_t prev = __atomic_load_n(&pg->ready[ep_slot], __ATOMIC_RELAXED);
+    if (prev != word) {
+        __atomic_store_n(&pg->ready[ep_slot], word, __ATOMIC_RELEASE);
+        seL4_Signal(fastix_cptr_l1(FASTIX_CAP_NETD_EP));
+    }
+}
+
+/* Counts arrivals and reads since the last call from how the buffer levels changed. */
+static void tty_count_changes(struct tty_dev *t)
+{
+    uint32_t in = ldisc_in_avail(&t->ld), out = ldisc_out_avail(&t->ld);
+    t->in_seq += in > t->in_seen ? 1u : 0u;
+    t->in_free_seq += in < t->in_seen ? 1u : 0u;
+    t->out_seq_data += out > t->out_seen ? 1u : 0u;
+    t->out_free_seq += out < t->out_seen ? 1u : 0u;
+    t->in_seen = in;
+    t->out_seen = out;
+}
+
+/* Call after every change of a terminal's buffers or open ends: one change per call. */
+static void tty_sync_ready(uint32_t tty_idx)
+{
+    if (tty_idx >= TTY_COUNT) {
+        return;
+    }
+    struct tty_dev *t = &ttys[tty_idx];
+    tty_count_changes(t);
+    if (tty_idx == 0) {
+        uint32_t ev = FASTIX_POLLOUT | (ldisc_in_avail(&t->ld) > 0 ? FASTIX_POLLIN : 0u);
+        tty_publish_slot(FASTIX_TTY_SLOT_CONSOLE, fastix_ready_make(ev, t->in_seq, 0));
+        return;
+    }
+    uint32_t pty_idx = tty_idx - 1u;
+    uint32_t m_ev = 0, s_ev = 0;
+    if (t->active) {
+        m_ev = FASTIX_POLLOUT | (ldisc_out_avail(&t->ld) > 0 ? FASTIX_POLLIN : 0u);
+        if (t->slave_ever_open && t->slave_refs == 0) {
+            m_ev |= FASTIX_POLLHUP;
+        }
+        if (t->master_closed) {
+            s_ev = FASTIX_POLLHUP | FASTIX_POLLIN;
+        } else {
+            s_ev = (ldisc_in_avail(&t->ld) > 0 ? FASTIX_POLLIN : 0u) |
+                   (ldisc_out_avail(&t->ld) < LDISC_BUF_SZ ? FASTIX_POLLOUT : 0u);
+        }
+    }
+    tty_publish_slot(pty_master_slot(pty_idx),
+                     fastix_ready_make(m_ev, t->out_seq_data, t->in_free_seq));
+    tty_publish_slot(pty_slave_slot(pty_idx), fastix_ready_make(s_ev, t->in_seq, t->out_free_seq));
+}
+
+void tty_init(void)
+{
+    memset(ttys, 0, sizeof(ttys));
+    ttys[0].active = true;
+    ttys[0].is_console = true;
+    ttys[0].gen = 1;
+    ldisc_init(&ttys[0].ld);
+    pts_mask = 0;
+    tty_sync_ready(0);
 }
 
 static struct tty_dev *find_ctty(uint32_t sid, uint32_t *idx_out)
@@ -167,6 +230,7 @@ static void feed_input(uint32_t tty_idx, const uint8_t *buf, size_t len)
         ttyd_wake_waiters(tty_idx, false, true, -FASTIX_EAGAIN, FASTIX_TTY_RETRY);
     }
     notify_input(tty_idx);
+    tty_sync_ready(tty_idx);
 }
 
 /* ---- open ---- */
@@ -203,6 +267,7 @@ static int64_t open_ptmx(uint32_t slot, uint32_t pid, uint32_t flags)
     }
     pts_mask |= (1u << pty_idx);
     ttyd_vfs_set_pts_mask(pts_mask);
+    tty_sync_ready(1u + pty_idx);
     return fd;
 }
 
@@ -224,6 +289,7 @@ static int64_t open_pts_slave(uint32_t slot, uint32_t pid, uint32_t pty_idx, uin
     t->slave_refs++;
     t->slave_ever_open = true;
     maybe_attach_ctty(t, pi, flags);
+    tty_sync_ready(1u + pty_idx);
     return fd;
 }
 
@@ -267,6 +333,7 @@ static int64_t read_master(struct tty_dev *t, uint32_t tty_idx, uint8_t *dst, si
     size_t got = ldisc_out_drain(&t->ld, dst, len);
     if (got > 0) {
         ttyd_wake_waiters(tty_idx, true, false, -FASTIX_EAGAIN, FASTIX_TTY_RETRY);
+        tty_sync_ready(tty_idx);
         return (int64_t)got;
     }
     if (t->slave_ever_open && t->slave_refs == 0) {
@@ -322,6 +389,7 @@ int64_t tty_read(uint32_t slot, int64_t fd, uint64_t uaddr, size_t len, bool tim
     }
     int64_t n = ldisc_read(&t->ld, dst, len, timed_out);
     if (n != -FASTIX_EAGAIN) {
+        tty_sync_ready(tty_idx);
         return n;
     }
     if (!t->is_console && t->master_closed) {
@@ -381,6 +449,7 @@ int64_t tty_write(uint32_t slot, int64_t fd, uint64_t uaddr, size_t len, struct 
     } else if (ldisc_out_avail(&t->ld) > 0) {
         ttyd_wake_waiters(tty_idx, false, true, -FASTIX_EAGAIN, FASTIX_TTY_RETRY);
     }
+    tty_sync_ready(tty_idx);
     return n;
 }
 
@@ -567,7 +636,9 @@ int64_t tty_ioctl(uint32_t slot, int64_t fd, uint64_t cmd, uint64_t arg, uint32_
     case FASTIX_TCSETS:
     case FASTIX_TCSETSW:
     case FASTIX_TCSETSF:
-        return ioctl_termios(t, tty_idx, slot, cmd, arg);
+        err = ioctl_termios(t, tty_idx, slot, cmd, arg);
+        tty_sync_ready(tty_idx); /* leaving canonical mode can make typed input readable */
+        return err;
     case FASTIX_TIOCGWINSZ:
     case FASTIX_TIOCSWINSZ:
         return ioctl_winsz(t, slot, cmd, arg);
@@ -586,7 +657,9 @@ int64_t tty_ioctl(uint32_t slot, int64_t fd, uint64_t cmd, uint64_t arg, uint32_
     case FASTIX_TCXONC:
     case FASTIX_FIONREAD:
     case FASTIX_TIOCOUTQ:
-        return ioctl_misc(t, tty_idx, is_master, slot, cmd, arg);
+        err = ioctl_misc(t, tty_idx, is_master, slot, cmd, arg);
+        tty_sync_ready(tty_idx); /* TCFLSH empties the buffers */
+        return err;
     default:
         return -FASTIX_ENOTTY;
     }
@@ -641,6 +714,7 @@ void tty_on_release(uint32_t tty_obj)
     if (t->master_refs == 0 && t->slave_refs == 0) {
         t->active = false;
     }
+    tty_sync_ready(tty_idx);
 }
 
 void tty_on_session_exit(uint32_t sid)

@@ -29,7 +29,7 @@ static seL4_CPtr devd_cptr(void)
 
 static seL4_CPtr drv_cptr(uint32_t kind)
 {
-    return (seL4_CPtr)fastix_cptr_l1(FASTIX_CAP_DRV_FIRST + kind);
+    return (seL4_CPtr)fastix_cptr_l1(fastix_cap_drv_slot(kind));
 }
 
 static int get_drv_ep(uint32_t kind)
@@ -323,11 +323,122 @@ static void t_fault_restart(void)
     vmtest_report("devd_driver_fault_restart_zero_leak", ok);
 }
 
+static int net_tx_inline(const uint8_t *frame, size_t len)
+{
+    seL4_SetMR(0, len);
+    size_t nw = (len + 7U) / 8U;
+    for (size_t i = 0; i < nw; i++) {
+        uint64_t w = 0;
+        size_t take = len - i * 8U < 8U ? len - i * 8U : 8U;
+        memcpy(&w, frame + i * 8U, take);
+        seL4_SetMR(1U + i, w);
+    }
+    (void)seL4_Call(drv_cptr(FASTIX_DRV_NET),
+                    seL4_MessageInfo_new(NET_OP_TX_INLINE, 0, 0, 1U + nw));
+    return (int)(int64_t)seL4_GetMR(0);
+}
+
+static int net_rx_poll(uint8_t *buf, size_t cap)
+{
+    seL4_MessageInfo_t r =
+        seL4_Call(drv_cptr(FASTIX_DRV_NET), seL4_MessageInfo_new(NET_OP_RX, 0, 0, 0));
+    uint64_t total = seL4_GetMR(0), chunk = seL4_GetMR(1);
+    if ((int64_t)total <= 0) {
+        return (int)(int64_t)total;
+    }
+    size_t nw = (size_t)((chunk + 7U) / 8U);
+    if (seL4_MessageInfo_get_length(r) < 2U + nw || total > cap) {
+        return -FASTIX_EIO;
+    }
+    for (size_t i = 0; i < nw; i++) {
+        uint64_t w = seL4_GetMR(2U + i);
+        size_t take = (size_t)chunk - i * 8U < 8U ? (size_t)chunk - i * 8U : 8U;
+        memcpy(buf + i * 8U, &w, take);
+    }
+    if (chunk < total) {
+        r = seL4_Call(drv_cptr(FASTIX_DRV_NET), seL4_MessageInfo_new(NET_OP_RX_CONT, 0, 0, 0));
+        uint64_t rem = seL4_GetMR(0);
+        if ((int64_t)rem < 0 || chunk + rem != total) {
+            return -FASTIX_EIO;
+        }
+        size_t rnw = (size_t)((rem + 7U) / 8U);
+        for (size_t i = 0; i < rnw; i++) {
+            uint64_t w = seL4_GetMR(1U + i);
+            size_t take = (size_t)rem - i * 8U < 8U ? (size_t)rem - i * 8U : 8U;
+            memcpy(buf + chunk + i * 8U, &w, take);
+        }
+    }
+    return (int)total;
+}
+
+static void build_arp_request(uint8_t out[42], const uint8_t mac[6])
+{
+    static const uint8_t arp_hdr[8] = { 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01 };
+    static const uint8_t src_ip[4] = { 10, 0, 2, 15 };
+    static const uint8_t dst_ip[4] = { 10, 0, 2, 2 };
+    memset(out, 0, 42);
+    memset(out, 0xFF, 6);
+    memcpy(out + 6, mac, 6);
+    out[12] = 0x08;
+    out[13] = 0x06;
+    memcpy(out + 14, arp_hdr, 8);
+    memcpy(out + 22, mac, 6);
+    memcpy(out + 28, src_ip, 4);
+    memcpy(out + 38, dst_ip, 4);
+}
+
+static void t_virtio_net(void)
+{
+    uint64_t run = 0, pa = 0, irq = 0;
+    int ok = devd_drv_status(FASTIX_DRV_NET, &run, NULL, &pa, &irq) == 0;
+    ok &= (run == 1 && pa >= 0x0a000000ULL && pa < 0x0a004000ULL && irq >= 48U && irq <= 79U);
+    ok &= get_drv_ep(FASTIX_DRV_NET) == 0;
+
+    if (ok) {
+        (void)seL4_Call(drv_cptr(FASTIX_DRV_NET), seL4_MessageInfo_new(NET_OP_INFO, 0, 0, 0));
+        ok &= (int64_t)seL4_GetMR(0) == 0 && seL4_GetMR(2) == FASTIX_ETH_MTU;
+        uint64_t mac_w = seL4_GetMR(1);
+        uint8_t mac[6];
+        for (size_t i = 0; i < 6; i++) {
+            mac[i] = (uint8_t)(mac_w >> (i * 8U));
+        }
+        ok &= !is_all_zero(mac, 6);
+
+        /* Unauthorized DMA TX and invalid inline length must fail cleanly. */
+        seL4_SetMR(0, 0);
+        seL4_SetMR(1, 64);
+        (void)seL4_Call(drv_cptr(FASTIX_DRV_NET), seL4_MessageInfo_new(NET_OP_TX_DMA, 0, 0, 2));
+        ok &= (int64_t)seL4_GetMR(0) == -FASTIX_EPERM;
+        uint8_t arp[42];
+        build_arp_request(arp, mac);
+        ok &= net_tx_inline(arp, 8) == -FASTIX_EINVAL;
+        ok &= net_tx_inline(arp, sizeof(arp)) == 0;
+
+        /* Wait for QEMU SLIRP's ARP reply for 10.0.2.2 over virtio_net RX. */
+        uint8_t rx[FASTIX_ETH_FRAME_MAX];
+        bool got_arp_reply = false;
+        for (int tries = 0; tries < 200 && !got_arp_reply; tries++) {
+            int n = net_rx_poll(rx, sizeof(rx));
+            if (n >= 42 && rx[12] == 0x08 && rx[13] == 0x06 && rx[20] == 0x00 && rx[21] == 0x02 &&
+                rx[28] == 10 && rx[29] == 0 && rx[30] == 2 && rx[31] == 2 &&
+                !is_all_zero(rx + 22, 6)) {
+                got_arp_reply = true;
+            } else if (n == 0) {
+                struct fastix_timespec ts = { 0, 5000000 }; /* 5 ms */
+                (void)fastix_sys2(FASTIX_SYS_nanosleep, (uint64_t)(uintptr_t)&ts, 0);
+            }
+        }
+        ok &= got_arp_reply;
+    }
+    vmtest_report("driver_virtio_net_mac_arp_tx_rx", ok);
+}
+
 void run_dev_tests(void)
 {
     t_devd_and_uart();
     t_rtc_pl031();
     t_virtio_rng();
     t_virtio_blk();
+    t_virtio_net();
     t_fault_restart();
 }

@@ -14,6 +14,7 @@
 #include <fastix/abi.h>
 #include <fastix/cspace.h>
 #include <fastix/errno.h>
+#include <fastix/net_proto.h>
 #include <fastix/vdso.h>
 #include <fastix/signal_abi.h>
 #include <fastix/tty_proto.h>
@@ -202,6 +203,12 @@ static inline int64_t fastix_tty(uint64_t nr, unsigned nargs, const uint64_t *ar
     return fastix_call_ep(fastix_cptr_l1(FASTIX_CAP_TTYD_EP), nr, nargs, args, more);
 }
 
+static inline int64_t fastix_net(uint64_t nr, unsigned nargs, const uint64_t *args,
+                                 uint64_t more[FASTIX_CALL_MORE])
+{
+    return fastix_call_ep(fastix_cptr_l1(FASTIX_CAP_NETD_EP), nr, nargs, args, more);
+}
+
 static inline int64_t fastix_vfs1(uint64_t nr, uint64_t a0)
 {
     uint64_t a[1] = { a0 };
@@ -242,7 +249,7 @@ static inline volatile struct fastix_tflags *fastix_tflags(void)
 /*
  * Marks this thread's I/O window in use. Until fastix_win_leave(), procd starts no signal
  * handler on the thread, so a handler's own file calls cannot overwrite the window. Make no
- * procd call in between: the window section must not block in procd.
+ * procd call that can block in between (ppoll's rt_sigprocmask does not block).
  */
 static inline void fastix_win_enter(void)
 {
@@ -320,8 +327,37 @@ static inline int64_t fastix_tty_rw(uint64_t nr, int32_t fd, void *buf, uint64_t
     }
 }
 
+/* read(2)/write(2) at netd through the I/O window, looping transparently on wake retries. */
+static inline int64_t fastix_net_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len,
+                                    uint32_t *stale_owner)
+{
+    uint64_t more[FASTIX_CALL_MORE];
+    uint64_t n = len < FASTIX_IOWIN_STRIDE ? len : FASTIX_IOWIN_STRIDE;
+    void *win = fastix_iowin();
+    uint64_t tid = (uint64_t)fastix_tid_slot() + 1u;
+    for (;;) {
+        fastix_win_enter();
+        if (nr == FASTIX_SYS_write && n > 0) {
+            __builtin_memcpy(win, buf, (size_t)n);
+        }
+        uint64_t a[5] = { (uint64_t)(int64_t)fd, (uint64_t)(uintptr_t)win, n, 0, tid };
+        int64_t r = fastix_net(nr, 5, a, more);
+        if (nr == FASTIX_SYS_read && r > 0) {
+            __builtin_memcpy(buf, win, (size_t)r);
+        }
+        fastix_win_leave();
+        if (r == -FASTIX_EAGAIN && more[0] == FASTIX_NET_RETRY) {
+            continue;
+        }
+        if (stale_owner != NULL) {
+            *stale_owner = r == -FASTIX_ESTALEFD ? (uint32_t)more[0] : 0u;
+        }
+        return r;
+    }
+}
+
 /*
- * read(2)/write(2) for standalone callers (vmtest): vfsd first, retrying at procd/ttyd on -ESTALEFD.
+ * read(2)/write(2) for standalone callers (vmtest): vfsd first, retrying on -ESTALEFD.
  * musl programs use libfastix_sys's cached sys_fd_rw/fastix_syscall_cp_prep to skip the detour.
  */
 static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t len)
@@ -333,6 +369,9 @@ static inline int64_t fastix_fd_rw(uint64_t nr, int32_t fd, void *buf, uint64_t 
     }
     if (owner == FASTIX_OWNER_TTYD) {
         return fastix_tty_rw(nr, fd, buf, len, NULL);
+    }
+    if (owner == FASTIX_OWNER_NETD) {
+        return fastix_net_rw(nr, fd, buf, len, NULL);
     }
     return r;
 }

@@ -51,3 +51,5 @@ target_include_directories(test_dtb PRIVATE "${ROOT}/libs/libdriver/include")
 target_compile_definitions(test_dtb PRIVATE
     FASTIX_QEMU_DTB_PATH="${ROOT}/build/qemu-arm-virt.dtb")
 host_test(test_ldisc "${ROOT}/servers/ttyd/ldisc.c")
+host_test(test_unix "${ROOT}/servers/netd/unix.c" "${ROOT}/servers/netd/unix_io.c")
+host_test(test_epoll "${ROOT}/servers/netd/epoll.c")

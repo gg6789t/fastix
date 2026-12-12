@@ -33,6 +33,8 @@ bool sig_should_autoreap(const struct proc *parent);
 int sig_send_proc(struct proc *p, int sig, const struct fastix_siginfo *info);
 int sig_send_thread(struct thread *t, int sig, const struct fastix_siginfo *info);
 void sig_send_child(struct proc *parent, const struct proc *child, int cld_code, int cld_status);
+bool sig_must_interrupt(const struct thread *t); /* a call by `t` must not block: signal waiting */
+bool sig_dequeue_set(struct thread *t, uint64_t set, struct fastix_siginfo *info);
 
 /*
  * Delivers a synchronous hardware fault (SIGSEGV/SIGILL/SIGBUS/SIGFPE) to a

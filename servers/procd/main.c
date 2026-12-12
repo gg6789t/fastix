@@ -15,6 +15,7 @@
 #include "cspace.h"
 #include "devboot.h"
 #include "exec.h"
+#include "fdobj.h"
 #include "fmap.h"
 #include "frame.h"
 #include "futex.h"
@@ -27,6 +28,7 @@
 #include "server.h"
 #include "signal.h"
 #include "timer.h"
+#include "netlink.h"
 #include "ttylink.h"
 #include "vdso.h"
 #include "vfslink.h"
@@ -124,12 +126,16 @@ static const char *setup(const seL4_BootInfo *bi)
     sig_module_init();
     futex_module_init();
     pipe_module_init();
+    fdobj_module_init();
     exec_module_init();
     if (vfslink_init() != 0) {
         return "vfsd link";
     }
     if (ttylink_init() != 0) {
         return "ttyd link";
+    }
+    if (netlink_init() != 0) {
+        return "netd link";
     }
     if (vdso_init() != 0) {
         return "VDSO page";
@@ -190,6 +196,9 @@ _Noreturn void procd_main(seL4_BootInfo *bi)
     }
     if (problem == NULL) {
         problem = ttylink_start() == 0 ? NULL : "spawning ttyd";
+    }
+    if (problem == NULL) {
+        problem = netlink_start() == 0 ? NULL : "spawning netd";
     }
     if (problem == NULL) {
         server_run();

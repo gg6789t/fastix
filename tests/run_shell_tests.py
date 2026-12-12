@@ -208,6 +208,13 @@ def qemu_cmd(image_path: str, disk_path: str | None = None) -> list[str]:
     ]
     if cfg.get("virtio_rng"):
         cmd += ["-device", "virtio-rng-device"]
+    if cfg.get("virtio_net"):
+        cmd += [
+            "-netdev",
+            "user,id=net0,restrict=on",
+            "-device",
+            "virtio-net-device,netdev=net0",
+        ]
     if disk_path is not None:
         cmd += [
             "-drive",
