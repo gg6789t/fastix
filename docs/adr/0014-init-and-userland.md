@@ -41,7 +41,7 @@ Measured stripped static AArch64 sizes (with `-Oz`, `-flto=thin` on `dash`/`awk`
 - `onetrue-awk`: **178,904 B (174.7 KB)** vs `<= 160 KB` budget (+14.7 KB) for the same static-libc reason plus 18.8 KB of Bison LALR tables and libm.
 - `init`: **17,744 B (17.3 KB)** vs Section 8.2 ~15 KB target (+2.3 KB), of which ~9.6 KB is static `libfastix_sys.a`.
 
-Budgets in `AGENTS.md` are **not** modified here (owner decision required per Rule 3). Once Phase 8 introduces shared `libc.so`, `dash`, `awk`, and `init` are expected to drop to ~68 KB, ~80 KB, and ~4 KB respectively.
+**Owner decision (2026-12-12):** Keep the original `AGENTS.md` budgets unchanged and accept this temporary static overage until Phase 8 introduces shared `libc.so`, when `dash`, `awk`, and `init` are expected to drop to ~68 KB, ~80 KB, and ~4 KB respectively.
 
 ## Verification
 - Cold boot to `fastix# ` prompt: **0.225 s** (QEMU TCG, budget `<= 1.5 s`), idle RAM **12.68 MiB** (budget `<= 16 MiB`).

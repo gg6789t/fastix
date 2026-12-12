@@ -954,6 +954,7 @@ No phase may be declared complete until **ALL** its exit criteria pass and are v
   - `netd`: `AF_UNIX` (`STREAM`/`DGRAM`/`SEQPACKET`, `SCM_RIGHTS` FD passing, `SCM_CREDENTIALS`), loopback `lo`, Ethernet/ARP/NDP, IPv4/IPv6, ICMP, UDP, full RFC-compliant TCP.
   - Unified Event Broker supporting `poll`/`ppoll`, `select`/`pselect`, `epoll_create1`/`epoll_ctl`/`epoll_pwait` simultaneously over sockets, pipes, PTYs, `eventfd`, `timerfd`, and `signalfd`.
   - Userland network tools: `ip`, `ping`, `nc`, `dhcpc`, `wget`, DNS resolver (`/etc/resolv.conf` via musl).
+  - Userland multi-user tools (`su`, `login`, `passwd` in `toybox` + `/etc/shadow`) and BSD-style `/usr/local` hierarchy (`/usr/local/{bin,sbin,lib,include}`) in `rootfs/mkrootfs.py` and `PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin` in `rootfs/etc/profile` so third-party / user-installed binaries stay cleanly separated from the base OS.
 - **Exit Criteria:**
   - QEMU networking tests (with QEMU user/tap networking): DHCP lease acquisition, DNS lookup, `ping`, HTTP download via `wget`, TCP echo/throughput test, IPv6 loopback test.
   - `AF_UNIX` `SCM_RIGHTS` test passes an open file FD from Process A to Process B and verifies Process B reads from the exact shared offset.

@@ -1,7 +1,7 @@
 # Fastix Progress
 
 ## Current Phase
-**Phase 6: `ttyd`, PID 1 `init`, Base Userland (`dash` + `toybox` + `onetrue-awk`) & `pjdfstest` — COMPLETE (pending owner decision on static `dash`/`awk` budgets & commit).** Fastix cold-boots directly to an interactive `/bin/sh` prompt in 0.225 s (QEMU TCG, 12.68 MiB RAM), passes interactive PTY/job-control tests, matches host `dash`/`toybox`/`awk` byte-for-byte (incl. 223/223 deterministic upstream `onetrue-awk` `REGRESS` and 34/34 upstream `toybox` suites / 496 checks), and passes 104/104 upstream `pjdfstest` VFS scripts on both `tmpfs` and `ext2`.
+**Phase 6: `ttyd`, PID 1 `init`, Base Userland (`dash` + `toybox` + `onetrue-awk`) & `pjdfstest` — COMPLETE (2026-12-12).** Fastix cold-boots directly to an interactive `/bin/sh` prompt in 0.235 s (QEMU TCG, 12.68 MiB RAM), passes interactive PTY/job-control tests, matches host `dash`/`toybox`/`awk` byte-for-byte (incl. 223/223 deterministic upstream `onetrue-awk` `REGRESS` and 34/34 upstream `toybox` suites / 496 checks), and passes 104/104 upstream `pjdfstest` VFS scripts on both `tmpfs` and `ext2`. Next: **Phase 7 (`netd`, `AF_UNIX`, TCP/IPv4/IPv6, unified `poll`/`select`/`epoll`, BSD `/usr/local`).**
 
 ## Phase 6 Checklist
 - [x] 6A `ttyd` (`docs/adr/0013-ttyd.md`): Rank 40 terminal & PTY server (`servers/ttyd/`, 17.0 KB <= 32 KB budget), full POSIX `<termios.h>` line discipline (`ldisc.{h,c}`, `test_ldisc` 200 fuzz seeds), `/dev/console`, `/dev/tty`, `/dev/ptmx`, `/dev/pts/0..31`, `VMIN`/`VTIME` all 4 cases, interruptible blocking reads (`EINTR`), job control (`TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPGRP`/`TIOCSPGRP`, `TIOCGSID`, `ISIG`, `SIGTTIN`, `TOSTOP`+`SIGTTOU`, `SIGWINCH`, `SIGHUP`), `uart_pl011` RX notification. QEMU: `musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak` (60 checks x2, 0 leaks).
@@ -58,11 +58,10 @@
 - 2026-11-19: Phase 0 done (`54fe7c5`): seL4 17.0.0 boots procd in QEMU.
 
 ## Next Steps
-1. Owner decision on static userland size budgets (`dash` 154.2 KB vs 128 KB, `onetrue-awk` 174.7 KB vs 160 KB, `init` 17.3 KB vs 15 KB — due to static AArch64 musl + `libfastix_sys.a`; will drop well below budget with Phase 8 shared `libc.so`).
-2. **Phase 7 (`netd`, sockets, `poll`/`epoll`, `AF_UNIX`, TCP/IP via `virtio-net`).**
+1. **Phase 7 (`netd`, sockets, `poll`/`epoll`, `AF_UNIX`, TCP/IP via `virtio-net`, plus `su`/`login`/`passwd` and BSD-style `/usr/local/{bin,sbin,lib,include}` + `PATH` in `rootfs/`).**
 
 ## Known Issues & Open Questions
-- **Static userland sizes vs Section 1.4 budgets (awaiting owner decision):** `toybox` is 418.6 KB (<= 600 KB) and the full shell boot image is 1.34 MiB (<= 4 MiB), but static `dash` (154.2 KB vs 128 KB), `onetrue-awk` (174.7 KB vs 160 KB), and `init` (17.3 KB vs 15 KB) exceed initial static targets due to ~73 KB static AArch64 musl (incl. 128-bit software `long double`) + ~9.6 KB `libfastix_sys.a` (`docs/adr/0014-init-and-userland.md`).
+- **Temporary static userland sizes until Phase 8 shared `libc.so` (owner decided 2026-12-12 to keep `AGENTS.md` budgets unchanged):** `toybox` is 418.6 KB (<= 600 KB) and the full shell boot image is 1.31 MiB (<= 4 MiB); static `dash` (154.2 KB vs 128 KB), `onetrue-awk` (174.7 KB vs 160 KB), and `init` (17.3 KB vs 15 KB) temporarily exceed targets due to static AArch64 `musl` + `libfastix_sys.a` (`docs/adr/0014-init-and-userland.md`).
 - **HVF cold boot not verified:** `qemu-system-aarch64 -accel hvf` rejects `gic-version=2` (`HVF does not support GICv2 emulation`), and Fastix's current `qemu-arm-virt` seL4 kernel targets GICv2 (`docs/adr/0001-sel4-config.md`). Cold boot on TCG is 0.225 s (<= 1.5 s budget).
 - **Phase 6 deferred/excluded test cases:** `timeout` requires Phase 7 `poll()`; `date` timezone tests require `/usr/share/zoneinfo` tzdata; `onetrue-awk` `t.randk`/`p.48b` differ in PRNG sequence (`musl random()` vs macOS BSD `random()`); `pjdfstest` scripts requiring Phase 7 `AF_UNIX` `bind()`, FreeBSD `chflags`, `EROFS`, `ETXTBSY`, >2 GB files, 65k links, or 4096-byte shell `dirgen_max` loops are excluded.
 - `tools/rules_allow.txt` lists 51 functions over 50 lines, `servers/vfsd/procfs.c` (876 lines), and 2 files with ARM-only code outside `arch/` (must move before the x86_64 port). Split/move them when next touched and delete their entries.
