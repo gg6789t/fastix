@@ -9,6 +9,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -29,15 +30,50 @@
 static unsigned char hrec[HREC];
 static unsigned char out[MAIN_BYTES], back[MAIN_BYTES];
 static int hfd = -1;
-static volatile sig_atomic_t hits, handler_errors;
+static volatile sig_atomic_t hits, logged, handler_errors, timing;
+static _Atomic long completed_ns;
+
+static long now_ns(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+        return -1;
+    }
+    return t.tv_sec * 1000000000L + t.tv_nsec;
+}
+
+static const char *check_log(void);
+
+static const char *recycle_log(void)
+{
+    const char *err = check_log();
+    if (err != NULL) {
+        return err;
+    }
+    if (ftruncate(hfd, 0) != 0) {
+        return "truncate handler log";
+    }
+    logged = 0;
+    return NULL;
+}
 
 static void on_alarm(int sig)
 {
     (void)sig;
     struct stat st;
-    if (write(hfd, hrec, HREC) != HREC || stat(HANDLER_LOG, &st) != 0 ||
-        st.st_size != (off_t)(hits + 1) * HREC) {
+    /* Keep the same peak allocation on both leak-check runs, even on a slow host.
+     * SIGALRM is blocked here. Verify every record before reusing the log. */
+    if (logged == MIN_HITS && recycle_log() != NULL) {
         handler_errors++;
+        return;
+    }
+    if (write(hfd, hrec, HREC) != HREC || stat(HANDLER_LOG, &st) != 0 ||
+        st.st_size != (off_t)(logged + 1) * HREC) {
+        handler_errors++;
+    }
+    logged++;
+    if (timing) {
+        completed_ns = now_ns();
     }
     hits++;
 }
@@ -74,31 +110,28 @@ static const char *round_trip(int fd, unsigned round)
     return NULL;
 }
 
-static long ms_since(const struct timespec *t0)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (t.tv_sec - t0->tv_sec) * 1000L + (t.tv_nsec - t0->tv_nsec) / 1000000L;
-}
-
-/* Each one-shot signal must have run once the file call it arrived in returns. */
+/* Time the handler through its write and stat, excluding any later delay resuming main. */
 static const char *one_shots(int fd)
 {
     struct itimerval once = { { 0, 0 }, { 0, 1000 } };
+    timing = 1;
     for (int k = 0; k < SHOTS; k++) {
         sig_atomic_t want = hits + 1;
-        struct timespec t0;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        if (setitimer(ITIMER_REAL, &once, NULL) != 0) {
+        long start = now_ns();
+        if (start < 0 || setitimer(ITIMER_REAL, &once, NULL) != 0) {
             return "setitimer one-shot";
         }
         while (hits < want) {
             if (pwrite(fd, out, MAIN_BYTES, 0) != MAIN_BYTES) {
                 return "pwrite during one-shot";
             }
-            if (ms_since(&t0) > LATE_MS) {
-                return "held signal did not run when the call ended";
+            long now = now_ns();
+            if (now < 0 || (hits < want && now - start > LATE_MS * 1000000L)) {
+                return "held signal missing at deadline";
             }
+        }
+        if (hits != want || completed_ns < start || completed_ns - start > LATE_MS * 1000000L) {
+            return "one-shot handler missed deadline or ran twice";
         }
     }
     return NULL;
@@ -106,18 +139,20 @@ static const char *one_shots(int fd)
 
 static const char *check_log(void)
 {
+    /* The main thread may still be comparing back[] when interrupted. */
+    static unsigned char record[HREC];
     int fd = open(HANDLER_LOG, O_RDONLY);
     if (fd < 0) {
         return "open handler log";
     }
     const char *err = NULL;
-    for (long i = 0; i < (long)hits && err == NULL; i++) {
-        memset(back, 0, HREC);
-        if (read(fd, back, HREC) != HREC || memcmp(back, hrec, HREC) != 0) {
+    for (int i = 0; i < logged && err == NULL; i++) {
+        memset(record, 0, HREC);
+        if (read(fd, record, HREC) != HREC || memcmp(record, hrec, HREC) != 0) {
             err = "handler log data";
         }
     }
-    if (err == NULL && read(fd, back, 1) != 0) {
+    if (err == NULL && read(fd, record, 1) != 0) {
         err = "handler log too long";
     }
     close(fd);
@@ -138,18 +173,25 @@ int main(void)
     }
     const char *err = NULL;
     unsigned round = 0;
-    while (err == NULL && round < MAX_ROUNDS && (round < 2 * MIN_HITS || hits < MIN_HITS)) {
+    while (err == NULL && !handler_errors && round < MAX_ROUNDS &&
+           (round < 2 * MIN_HITS || hits < MIN_HITS)) {
         err = round_trip(fd, round++);
     }
-    setitimer(ITIMER_REAL, &stop, NULL);
+    if (setitimer(ITIMER_REAL, &stop, NULL) != 0) {
+        return 1;
+    }
+    if (err == NULL && hits < MIN_HITS) {
+        err = "too few handler runs";
+    }
+    if (err == NULL) {
+        /* Keep log verification outside the one-shot delivery deadline. */
+        err = recycle_log();
+    }
     if (err == NULL) {
         err = one_shots(fd);
     }
     if (err == NULL && handler_errors != 0) {
         err = "handler write/stat";
-    }
-    if (err == NULL && hits < MIN_HITS) {
-        err = "too few handler runs";
     }
     if (err == NULL) {
         err = check_log();

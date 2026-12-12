@@ -14,7 +14,7 @@
 - **Downward to `uart_pl011` (Rank 40 → 20):** `UART_OP_SET_NTFN`, `UART_OP_READ`, `UART_OP_WRITE`.
 - **Downward to `procd` (Rank 40 → 10):** `FASTIX_SRV_GET_DRV_EP` (`UART` only), `FASTIX_SRV_TTY_SIGNAL_PGID`, `FASTIX_SRV_TTY_PGID_IN_SID`, `FASTIX_SRV_TTY_PULL_CANCEL`, `FASTIX_SRV_TTY_PROCD_EXIT_SID`, `FASTIX_SRV_TTY_SET_TIMER`.
 - **Async upward wakes (notifications only):** `FASTIX_TTYD_WAKE_{UART,VFS,CANCEL,TIMER}`.
-- **To `netd` (Rank 40 peer, strictly acyclic / zero blocking IPC):** publishes atomic `POLL*` readiness masks into the shared 4 KB page at `FASTIX_TTY_READY_VADDR` (RW in `ttyd`, RO in `netd`) and sends async `seL4_Signal` on `FASTIX_CAP_NETD_EP` (`FASTIX_NETD_WAKE_TTY`) when a slot changes.
+- **To `netd` (Rank 40 peer, strictly acyclic / zero blocking IPC):** publishes atomic `POLL*` masks with input and output event counters into the shared 4 KB page at `FASTIX_TTY_READY_VADDR` (RW in `ttyd`, RO in `netd`) and sends async `seL4_Signal` on `FASTIX_CAP_NETD_EP` (`FASTIX_NETD_WAKE_TTY`) when a slot changes.
 
 ## Data Structures & Locks
 - `ttys[1 + 32]` (console + 32 PTY slots, each containing `struct ldisc` with 4 KB input/output rings).

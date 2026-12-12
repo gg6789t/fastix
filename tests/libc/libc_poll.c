@@ -184,36 +184,47 @@ static void test_mixed_epoll_select_ppoll(void)
     close(sp[1]);
 }
 
+enum {
+    PAIRS = 128,
+    PIPES = 64,
+    PTYS = 16,
+    TIMERS = 2,
+    PIPE_BASE = 2 * PAIRS,
+    PTY_BASE = PIPE_BASE + PIPES,
+    TIMER_BASE = PTY_BASE + PTYS,
+    WATCHES = TIMER_BASE + TIMERS,
+};
+
 struct stress_fds {
     int ep;
-    int sp[128][2];
-    int pf[64][2];
-    int pty[16][2];
-    int tfd[2];
+    int sp[PAIRS][2];
+    int pf[PIPES][2];
+    int pty[PTYS][2];
+    int tfd[TIMERS];
 };
 
 static int stress_open_all(struct stress_fds *s)
 {
     int ok = 1;
-    for (int i = 0; i < 128; i++) {
+    for (int i = 0; i < PAIRS; i++) {
         if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0, s->sp[i]) != 0) {
             ok = 0;
             s->sp[i][0] = s->sp[i][1] = -1;
         }
     }
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < PIPES; i++) {
         if (pipe2(s->pf[i], O_NONBLOCK) != 0) {
             ok = 0;
             s->pf[i][0] = s->pf[i][1] = -1;
         }
     }
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PTYS; i++) {
         if (open_pty_pair(&s->pty[i][0], &s->pty[i][1]) != 0) {
             ok = 0;
             s->pty[i][0] = s->pty[i][1] = -1;
         }
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < TIMERS; i++) {
         s->tfd[i] = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
         if (s->tfd[i] < 0) {
             ok = 0;
@@ -222,81 +233,99 @@ static int stress_open_all(struct stress_fds *s)
     return ok;
 }
 
-static int stress_add_all(const struct stress_fds *s)
+/* Each watch has a reader and a peer. Socket pairs are watched in both directions. */
+static int stress_fd(const struct stress_fds *s, unsigned id, int peer)
 {
-    int ok = 1;
-    for (int i = 0; i < 128; i++) {
-        struct epoll_event e0 = { .events = EPOLLIN, .data.u64 = (uint64_t)(i * 2) };
-        struct epoll_event e1 = { .events = EPOLLIN, .data.u64 = (uint64_t)(i * 2 + 1) };
-        ok &= epoll_ctl(s->ep, EPOLL_CTL_ADD, s->sp[i][0], &e0) == 0;
-        ok &= epoll_ctl(s->ep, EPOLL_CTL_ADD, s->sp[i][1], &e1) == 0;
+    if (id < PIPE_BASE) {
+        return s->sp[id / 2][(id & 1) ^ peer];
     }
-    for (int i = 0; i < 64; i++) {
-        struct epoll_event ev = { .events = EPOLLIN, .data.u64 = (uint64_t)(256 + i) };
-        ok &= epoll_ctl(s->ep, EPOLL_CTL_ADD, s->pf[i][0], &ev) == 0;
+    if (id < PTY_BASE) {
+        return s->pf[id - PIPE_BASE][peer];
     }
-    for (int i = 0; i < 16; i++) {
-        struct epoll_event ev = { .events = EPOLLIN, .data.u64 = (uint64_t)(320 + i) };
-        ok &= epoll_ctl(s->ep, EPOLL_CTL_ADD, s->pty[i][0], &ev) == 0;
+    if (id < TIMER_BASE) {
+        return s->pty[id - PTY_BASE][peer];
     }
-    for (int i = 0; i < 2; i++) {
-        struct epoll_event ev = { .events = EPOLLIN, .data.u64 = (uint64_t)(336 + i) };
-        ok &= epoll_ctl(s->ep, EPOLL_CTL_ADD, s->tfd[i], &ev) == 0;
-    }
-    return ok;
+    return s->tfd[id - TIMER_BASE];
 }
 
-static int stress_trigger_and_drain(const struct stress_fds *s)
+static int stress_add_all(const struct stress_fds *s)
 {
-    for (int i = 0; i < 128; i++) {
-        (void)write(s->sp[i][0], "s", 1);
+    for (unsigned id = 0; id < WATCHES; id++) {
+        struct epoll_event ev = { .events = EPOLLIN, .data.u64 = id };
+        if (epoll_ctl(s->ep, EPOLL_CTL_ADD, stress_fd(s, id, 0), &ev) != 0) {
+            return 0;
+        }
     }
-    for (int i = 0; i < 64; i++) {
-        (void)write(s->pf[i][1], "p", 1);
-    }
-    for (int i = 0; i < 16; i++) {
-        (void)write(s->pty[i][1], "t", 1);
+    return 1;
+}
+
+static int stress_trigger(const struct stress_fds *s, int both)
+{
+    for (unsigned id = 0; id < TIMER_BASE; id++) {
+        if (!both && id < PIPE_BASE && (id & 1) == 0) {
+            continue;
+        }
+        unsigned char byte = (unsigned char)id;
+        if (write(stress_fd(s, id, 1), &byte, 1) != 1) {
+            return 0;
+        }
     }
     struct itimerspec its = { .it_value = { 0, 15000000L } };
-    for (int i = 0; i < 2; i++) {
-        (void)timerfd_settime(s->tfd[i], 0, &its, NULL);
+    for (int i = 0; i < TIMERS; i++) {
+        if (timerfd_settime(s->tfd[i], 0, &its, NULL) != 0) {
+            return 0;
+        }
     }
-    int seen[338] = { 0 }, got = 0;
-    for (int round = 0; round < 20 && got < 210; round++) {
-        struct epoll_event evs[32];
+    return 1;
+}
+
+static int stress_read(const struct stress_fds *s, unsigned id)
+{
+    int fd = stress_fd(s, id, 0);
+    if (id >= TIMER_BASE) {
+        uint64_t expirations;
+        return read(fd, &expirations, sizeof(expirations)) == sizeof(expirations) &&
+               expirations == 1;
+    }
+    unsigned char byte;
+    return read(fd, &byte, 1) == 1 && byte == (unsigned char)id;
+}
+
+static int stress_trigger_and_drain(const struct stress_fds *s, int both)
+{
+    int seen[WATCHES] = { 0 }, got = 0;
+    int want = both ? WATCHES : WATCHES - PAIRS;
+    struct epoll_event evs[32];
+    if (!stress_trigger(s, both)) {
+        return 0;
+    }
+    for (int round = 0; round < 20 && got < want; round++) {
         int n = epoll_wait(s->ep, evs, 32, 200);
+        if (n < 0) {
+            return 0;
+        }
         for (int j = 0; j < n; j++) {
             uint64_t id = evs[j].data.u64;
-            if (id >= 338 || seen[id]) {
-                continue;
+            if (id >= WATCHES || seen[id] || evs[j].events != EPOLLIN ||
+                !stress_read(s, (unsigned)id)) {
+                return 0;
             }
             seen[id] = 1;
             got++;
-            char ch;
-            uint64_t tv8;
-            if (id < 256) {
-                (void)read(s->sp[id / 2][id & 1], &ch, 1);
-            } else if (id < 320) {
-                (void)read(s->pf[id - 256][0], &ch, 1);
-            } else if (id < 336) {
-                (void)read(s->pty[id - 320][0], &ch, 1);
-            } else {
-                (void)read(s->tfd[id - 336], &tv8, 8);
-            }
         }
     }
-    return got;
+    return got == want && epoll_wait(s->ep, evs, 32, 0) == 0;
 }
 
 static void stress_close_all(const struct stress_fds *s)
 {
     close(s->ep);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < TIMERS; i++) {
         if (s->tfd[i] >= 0) {
             close(s->tfd[i]);
         }
     }
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < PTYS; i++) {
         if (s->pty[i][1] >= 0) {
             close(s->pty[i][1]);
         }
@@ -304,7 +333,7 @@ static void stress_close_all(const struct stress_fds *s)
             close(s->pty[i][0]);
         }
     }
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < PIPES; i++) {
         if (s->pf[i][0] >= 0) {
             close(s->pf[i][0]);
         }
@@ -312,7 +341,7 @@ static void stress_close_all(const struct stress_fds *s)
             close(s->pf[i][1]);
         }
     }
-    for (int i = 0; i < 128; i++) {
+    for (int i = 0; i < PAIRS; i++) {
         if (s->sp[i][0] >= 0) {
             close(s->sp[i][0]);
         }
@@ -330,7 +359,8 @@ static void test_epoll_stress_338_fds(void)
     check(s.ep >= 0, "stress epoll_create1");
     check(stress_open_all(&s), "stress open 256 socks + 64 pipes + 16 PTYs + 2 timerfds");
     check(stress_add_all(&s), "stress epoll_ctl ADD all 338 FDs");
-    check(stress_trigger_and_drain(&s) == 210, "stress drained all 210 events across 338 FDs");
+    check(stress_trigger_and_drain(&s, 0), "stress drained all 210 events across 338 FDs");
+    check(stress_trigger_and_drain(&s, 1), "stress rearmed and drained all 338 FDs");
     stress_close_all(&s);
 }
 

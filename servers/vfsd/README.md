@@ -23,7 +23,7 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
   `unlinkat`, `symlinkat`, `readlinkat`, `linkat`, `renameat2` (`RENAME_NOREPLACE`),
   `chdir`, `fchdir`, `getcwd`, `mount`/`umount2` (`tmpfs`, `devfs`, `procfs`, `ext2` from a block
   device such as `/dev/vda`; root only), and `getrandom` (ChaCha20 CSPRNG seeded from `virtio_rng`).
-  `read`/`write`/`ioctl` on a `procd` or `ttyd` FD answer `-FASTIX_ESTALEFD` with `MR1` = owner,
+  `read`/`write`/`ioctl` routed to another owner (`procd`, `ttyd` or `netd`) return `-FASTIX_ESTALEFD` with `MR1` = owner,
   and the caller retries at that server. Non-root `write`/`pwrite`/`writev`/`truncate`/`ftruncate`/`O_TRUNC`
   clear `S_ISUID`/`S_ISGID`; permission/`chown`/`chmod` checks honor supplementary groups from `procinfo`.
 - **From ttyd (Rank 40 → Rank 30):** `FASTIX_VFS_TTYD_INSTALL`, `FASTIX_VFS_TTYD_POLL_REL`, and

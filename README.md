@@ -4,19 +4,17 @@
 [seL4](https://sel4.systems) microkernel, written in C. The idea is something like QNX, but open
 source: a tiny kernel, with everything else in small isolated programs called servers.
 
-> **Status: early development.** Phases 0–4 are done: isolated drivers, `vfsd` with `tmpfs`,
-> `cpiofs` initramfs, `devfs`, `procfs`, file-backed `execve`, a unified page cache with
-> file-backed `mmap`, and read/write `ext2` on `virtio_blk`. Fastix boots in QEMU and runs
-> automated test suites. Phase 5 (musl) has started: C programs built with `fastix-cc` run
-> (stdio, files, `malloc`, pipes); threads and signals are next, and there is no shell yet. See
-> [`PROGRESS.md`](PROGRESS.md).
+> **Phase 7 is in progress.** Fastix boots to an interactive shell on AArch64 in QEMU.
+> Programs can use threads, files, pipes, local Unix sockets and `poll`, `select` or
+> `epoll`. The network driver can exchange Ethernet frames. TCP/IP is still ahead.
+> See [progress and known issues](PROGRESS.md).
 
 ## Goals
 
-- **Small:** a boot image of a few hundred KB today; the target is under 4 MB for the whole system.
+- **Small:** keep the complete boot image under 4 MB.
 - **Fast:** fast paths that skip IPC (the clock and `getpid` read shared pages), seL4's IPC fast
   path, copy-on-write `fork`, and shared-memory pipes.
-- **POSIX:** run ordinary C programs unchanged once the musl libc port lands (Phase 5).
+- **POSIX:** run ordinary C programs unchanged using the Fastix port of musl.
 - **Isolated:** each server and driver runs in its own seL4 protection domain.
 
 The full design and roadmap is in [`AGENTS.md`](AGENTS.md).
@@ -30,13 +28,14 @@ The full design and roadmap is in [`AGENTS.md`](AGENTS.md).
 | 2 | Virtual memory (`mmap`, copy-on-write, demand paging), ELF + PIE loader, VDSO clock | Done |
 | 3 | `execve`, `vfork`/`posix_spawn`, signals, timers, threads, futex, pipes, `eventfd` | Done |
 | 4 | `devd` + isolated drivers (4A–4B), `vfsd` + `tmpfs` (4C), `cpiofs`/`devfs`/`procfs` + file-backed `execve` (4D), page cache + `ext2` (4E–4F) | Done |
-| 5 | musl libc + `fastix-cc` (5A toolchain, 5B system calls done; threads, `libc-test` next) | In progress |
-| 6–10 | Shell + userland (toybox, dash), networking, SMP, x86_64, tuning | Planned |
+| 5 | Static musl libc, `fastix-cc`, Lua and SQLite tests | Done |
+| 6 | Terminal server, PID 1, dash shell, toybox, awk | Done |
+| 7 | VirtIO network driver, local sockets and event handling. TCP/IP and multi-user boot remain | In progress |
+| 8–13 | Shared libraries, ext4, SMP, platform ports, tuning, native compiler and driver hosts | Planned |
 
-Everything is tested automatically: 14 host unit-test programs (randomized, run under
-AddressSanitizer and UndefinedBehaviorSanitizer) and 92 behavioural tests that boot Fastix
-headless in QEMU (5 boots, including `ext2` disk images checked again after each reboot).
-`tools/check.sh` runs all of it.
+`tools/check.sh` runs 17 host tests with address and undefined behavior sanitizers
+and 100 QEMU tests across five boots. The disk tests check persistence after reboot.
+The separate shell suite checks interactive use and compares command output with host builds.
 
 ## Architecture
 
@@ -46,10 +45,11 @@ headless in QEMU (5 boots, including `ext2` disk images checked again after each
  procd   process manager and seL4 root task: processes, threads, memory,
          signals, timers, futex, pipes                       [done]
  devd    device manager & supervisor + isolated drivers
-         (uart_pl011, rtc_pl031, virtio_rng, virtio_blk)     [done]
+         (uart_pl011, rtc_pl031, virtio_rng, virtio_blk, virtio_net)
  vfsd    files: FD tables, paths, mounts, page cache,
          tmpfs, cpiofs, devfs, procfs, ext2                  [done]
- ttyd, netd                                                  [planned]
+ ttyd    console, pseudo-terminals and job control          [done]
+ netd    Unix sockets and readiness for poll/select/epoll   [in progress]
  ─────────────────────────────────────────────────────────────────────
  seL4 microkernel 17.0.0 (MCS, AArch64), unmodified
 ```
@@ -66,14 +66,19 @@ cd fastix
 
 tools/build.sh                                   # builds build/fastix-image.elf
 tools/test_host.sh                               # host unit tests (ASan + UBSan)
-cd build && python3 ../tests/run_qemu_tests.py   # boots Fastix in QEMU and runs all tests
-tools/check.sh                                   # the full gate: clean build, rules, all tests
+python3 tests/run_qemu_tests.py                  # boot the test image in QEMU
+tools/check.sh                                   # clean build, rules, sizes, host and QEMU tests
+python3 tests/run_shell_tests.py                 # build and test the interactive shell separately
 ```
 
 `tools/build.sh` creates a Python virtual environment with seL4's build dependencies
 (`tools/requirements.txt`). The first build also fetches compiler-rt's builtins (2.6 MB, pinned)
 into `.deps/` and builds musl; `build/bin/fastix-cc` then compiles C programs for Fastix. GNU
 `cpio` is required; macOS's built-in `cpio` will not work.
+
+The shell image reserves `/usr/local/{bin,sbin,lib,include}` for locally installed
+software. Login shells search the base system first, then `/usr/local/bin` and
+`/usr/local/sbin`. The boot script uses only the base commands.
 
 ## Repository layout
 
@@ -83,7 +88,9 @@ into `.deps/` and builds musl; `build/bin/fastix-cc` then compiles C programs fo
 | `servers/procd/` | The process manager and root task ([README](servers/procd/README.md)) |
 | `servers/devd/` | Device manager, DTB parser, and isolated driver supervisor ([README](servers/devd/README.md)) |
 | `servers/vfsd/` | The file server: FD tables, path walk, mounts, page cache, tmpfs, ext2 ([README](servers/vfsd/README.md)) |
-| `drivers/` | Isolated hardware drivers (`uart_pl011`, `rtc_pl031`, `virtio_rng`, `virtio_blk`, `fault_test`) |
+| `servers/ttyd/` | Console and terminal server ([README](servers/ttyd/README.md)) |
+| `servers/netd/` | Local sockets and I/O readiness ([README](servers/netd/README.md)) |
+| `drivers/` | Isolated hardware drivers (`uart_pl011`, `rtc_pl031`, `virtio_rng`, `virtio_blk`, `virtio_net`, `fault_test`) |
 | `libs/libos/` | Small freestanding library for servers (allocators, trees, hash/radix, ELF reader, rings) |
 | `libs/libdriver/` | Shared driver SDK (FDT/DTB parser, MMIO, DMA, IRQ, VirtIO-MMIO) |
 | `libc/` | musl + compiler-rt build into `build/sysroot` and the `fastix-cc` compiler command ([README](libc/README.md)) |

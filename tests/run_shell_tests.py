@@ -305,6 +305,12 @@ class QemuSession:
 def build_image_with_extras(extra_args: list[str]) -> str:
     cmd = [os.path.join(ROOT, "tools", "build_shell.sh")] + extra_args
     subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    libdir = os.path.join(BUILD, "sysroot", "usr", "lib")
+    for name in ("dash/src/dash.stripped", "awk/awk.stripped", "toybox/toybox.stripped"):
+        binary = os.stat(os.path.join(USERLAND, name))
+        for archive in ("libc.a", "libfastix_sys.a"):
+            if binary.st_mtime_ns < os.stat(os.path.join(libdir, archive)).st_mtime_ns:
+                raise RuntimeError(f"stale userland binary {name} predates {archive}")
     return os.path.join(SHELL_BUILD, "fastix-image.elf")
 
 
@@ -335,6 +341,19 @@ def test_interactive_boot_and_jobctl() -> tuple[bool, list[str]]:
     if used_mib > 16.0:
         sess.close(1.0)
         return False, notes + [f"FAIL: RAM {used_mib:.2f} MiB > 16 MiB"]
+
+    # Install two temporary commands in the guest and resolve them from a child shell.
+    sess.send(
+        b"test -d /usr/local/lib && test -d /usr/local/include && "
+        b"ln -s /bin/sh /usr/local/bin/localcmd && ln -s /bin/sh /usr/local/sbin/localadmin && "
+        b"/bin/sh -c 'localcmd -c \"echo user\" && localadmin -c \"echo admin\" && echo \"$PATH\"'\n"
+    )
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    expected = b"user\nadmin\n/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin\n"
+    if not ok or expected not in out.replace(b"\r\n", b"\n"):
+        sess.close(1.0)
+        return False, notes + [f"FAIL: /usr/local layout or login PATH output={out!r}"]
+    notes.append("/usr/local directories, command lookup and exported login PATH: PASS")
 
     # Canonical line editing (VERASE \x7f + VWERASE \x17)
     sess.send(b"ecxx\x7f\x7fho bogus\x17EDIT_OK\n")

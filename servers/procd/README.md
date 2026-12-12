@@ -30,7 +30,7 @@ calls in a single-threaded event loop.
     `timer_create`/`settime`/`gettime`/`getoverrun`/`delete`.
   - Sync & local IPC: `futex` (`WAIT`/`WAKE`/`REQUEUE`/`CMP_REQUEUE`/`WAIT_BITSET`/`WAKE_BITSET`,
     private & shared), `set_robust_list`/`get_robust_list`, `pipe2`, `eventfd2`, and `read`/`write`
-    on pipe/eventfd FDs (found through vfsd's exported FD table; other FDs answer `-ESTALEFD`).
+    on pipe, eventfd, timerfd and signalfd descriptors (found through vfsd's exported FD table; other FDs answer `-ESTALEFD`).
   - Server control (`FASTIX_BADGE_SERVER`, Rank 20 → Rank 10): `FASTIX_SRV_SET_REALTIME_NS`
     (updates VDSO `realtime_offset_ns` under seqlock), `FASTIX_SRV_REGISTER_DRV` (stores driver
     `service_ep` caps registered by `devd`).
@@ -42,7 +42,7 @@ calls in a single-threaded event loop.
   - From `ttyd` (`FASTIX_SRVID_TTYD`, rank 40 → 10, `ttylink.c`): `FASTIX_SRV_TTY_*` and
     `FASTIX_SRV_GET_DRV_EP` (`UART` only).
   - From `netd` (`FASTIX_SRVID_NETD`, rank 40 → 10, `netlink.c`): `FASTIX_SRV_GET_DRV_EP`
-    (`VIRTIO_NET` only), `FASTIX_SRV_NET_{POLL_CANCEL,SET_TIMER,SIGNAL_PID,POLL_PROCD}`; shares
+    (`VIRTIO_NET` only), `FASTIX_SRV_NET_{POLL_CANCEL,SET_TIMER,SIGNAL_PID,POLL_PROCD,SIG_PENDING}`; shares
     the 4 KB `tty_ready_frame` (`FASTIX_TTY_READY_VADDR`, RW in `ttyd`, RO in `netd`).
   - With `FASTIX_TEST_HOOKS`: test labels in `fastix/abi.h` (ping, stats, vm stats, last kill, ipc
     count, spawn, get driver endpoint).

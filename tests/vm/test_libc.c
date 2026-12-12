@@ -154,7 +154,7 @@ static void t_unix(void)
 static void t_poll(void)
 {
     static struct run r;
-    const char *want = "libc_poll: 68 checks, 0 failed\n";
+    const char *want = "libc_poll: 69 checks, 0 failed\n";
     bool ok = run_capture("/bin/libc_poll", &r) && expect(&r, want, 0);
     struct vm_test_stats pbefore = vmtest_get_stats();
     struct vfs_counts vbefore = v_counts();

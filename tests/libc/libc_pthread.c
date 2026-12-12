@@ -39,7 +39,8 @@ static _Thread_local int tls_val = 7;
 static pthread_key_t tls_key;
 static pthread_once_t once_ctrl = PTHREAD_ONCE_INIT;
 static pthread_mutex_t peak_mtx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t peak_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t release_cv = PTHREAD_COND_INITIALIZER;
 static int peak_arrived, peak_go;
 static atomic_int once_runs, dtor_runs;
 
@@ -60,11 +61,10 @@ static void *tls_worker(void *arg)
     int id = (int)(intptr_t)arg;
     /* All NWORKERS park in cond_wait while main sleeps -> deterministic peak of 9 reply_objs. */
     pthread_mutex_lock(&peak_mtx);
-    if (++peak_arrived == NWORKERS) {
-        pthread_cond_signal(&peak_cv);
-    }
+    peak_arrived++;
+    pthread_cond_signal(&arrived_cv);
     while (!peak_go) {
-        pthread_cond_wait(&peak_cv, &peak_mtx);
+        pthread_cond_wait(&release_cv, &peak_mtx);
     }
     pthread_mutex_unlock(&peak_mtx);
 
@@ -84,25 +84,38 @@ static void *tls_worker(void *arg)
     return (void *)(intptr_t)(ok ? id + 1 : -1);
 }
 
-static void test_tls_and_io(void)
+/* Queue each worker before starting the next. An arrival must never wake an older worker. */
+static void start_workers(pthread_t th[NWORKERS])
 {
-    pthread_t th[NWORKERS];
-    check("key_create", pthread_key_create(&tls_key, key_dtor) == 0);
-    for (int i = 0; i < NWORKERS; i++) {
-        check("pthread_create_tls",
-              pthread_create(&th[i], NULL, tls_worker, (void *)(intptr_t)i) == 0);
-    }
     pthread_mutex_lock(&peak_mtx);
-    while (peak_arrived < NWORKERS) {
-        pthread_cond_wait(&peak_cv, &peak_mtx);
+    for (int i = 0; i < NWORKERS; i++) {
+        int rc = pthread_create(&th[i], NULL, tls_worker, (void *)(intptr_t)i);
+        check("pthread_create_tls", rc == 0);
+        struct timespec deadline;
+        if (rc != 0 || clock_gettime(CLOCK_REALTIME, &deadline) != 0) {
+            exit(1);
+        }
+        deadline.tv_sec += 2;
+        while (peak_arrived <= i) {
+            if (pthread_cond_timedwait(&arrived_cv, &peak_mtx, &deadline) != 0) {
+                printf("FAIL: worker %d arrival\n", i);
+                exit(1);
+            }
+        }
     }
     /* All NWORKERS are now parked in procd; sleep briefly so main also holds a reply_obj. */
     struct timespec tick = { 0, 2000000L };
     nanosleep(&tick, NULL);
     peak_go = 1;
-    pthread_cond_broadcast(&peak_cv);
+    pthread_cond_broadcast(&release_cv);
     pthread_mutex_unlock(&peak_mtx);
+}
 
+static void test_tls_and_io(void)
+{
+    pthread_t th[NWORKERS];
+    check("key_create", pthread_key_create(&tls_key, key_dtor) == 0);
+    start_workers(th);
     int all_ok = 1;
     for (int i = 0; i < NWORKERS; i++) {
         void *res = NULL;
@@ -134,7 +147,9 @@ static void *sync_worker(void *arg)
         pthread_mutex_unlock(&cnt_mtx);
     }
     pthread_rwlock_rdlock(&rw_lock);
+    pthread_mutex_lock(&cnt_mtx);
     int v = shared_cnt;
+    pthread_mutex_unlock(&cnt_mtx);
     pthread_rwlock_unlock(&rw_lock);
     sem_post(&sync_sem);
     pthread_mutex_lock(&cnt_mtx);

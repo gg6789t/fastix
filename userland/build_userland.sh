@@ -27,6 +27,17 @@ fi
 
 mkdir -p "$out"
 
+# Static programs contain a copy of the Fastix syscall bridge and libc.
+needs_relink() {
+    [ -f "$1" ] || return 0
+    for input in "$cc" "$build"/sysroot/usr/lib/*.a "$build"/sysroot/usr/lib/*.o; do
+        if [ "$input" -nt "$1" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # 1. PID 1 /sbin/init (Fastix-authored C17)
 "$cc" -std=c17 -Oz -Wall -Wextra -Werror -Wpedantic -Wshadow -Wformat=2 -Wundef \
     -Wstrict-prototypes -Wmissing-prototypes -Wcast-qual -fno-common -fno-strict-aliasing \
@@ -35,7 +46,7 @@ mkdir -p "$out"
 "$objcopy" --strip-all "$out/init" "$out/init.stripped"
 
 # 2. dash 0.5.12 (/bin/sh) - Fastix + host reference
-if [ ! -f "$out/dash/src/dash.stripped" ]; then
+if needs_relink "$out/dash/src/dash.stripped"; then
     rm -rf "$out/dash"
     mkdir -p "$out/dash"
     (cd "$out/dash" && "$deps/dash-0.5.12/configure" --host=aarch64-linux-musl \
@@ -55,7 +66,7 @@ if [ ! -x "$out/dash-host/src/dash" ]; then
 fi
 
 # 3. onetrue-awk 20250116 (/usr/bin/awk) - Fastix + host reference
-if [ ! -f "$out/awk/awk.stripped" ]; then
+if needs_relink "$out/awk/awk.stripped"; then
     rm -rf "$out/awk"
     cp -R "$deps/awk-20250116" "$out/awk"
     (cd "$out/awk" && "$bison" -d awkgram.y >/dev/null 2>&1 &&
@@ -74,7 +85,7 @@ if [ ! -x "$out/awk-host/awk" ]; then
 fi
 
 # 4. toybox 0.8.11 (/bin/toybox) - Fastix + host reference
-if [ ! -f "$out/toybox/toybox.stripped" ]; then
+if needs_relink "$out/toybox/toybox.stripped"; then
     rm -rf "$out/toybox"
     cp -R "$deps/toybox-0.8.11" "$out/toybox"
     for p in "$root/userland/toybox/patches/"*.patch; do

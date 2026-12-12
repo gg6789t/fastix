@@ -1,7 +1,12 @@
 # Fastix Progress
 
 ## Current Phase
-**Phase 6: `ttyd`, PID 1 `init`, Base Userland (`dash` + `toybox` + `onetrue-awk`) & `pjdfstest` — COMPLETE (2026-12-12).** Fastix cold-boots directly to an interactive `/bin/sh` prompt in 0.235 s (QEMU TCG, 12.68 MiB RAM), passes interactive PTY/job-control tests, matches host `dash`/`toybox`/`awk` byte-for-byte (incl. 223/223 deterministic upstream `onetrue-awk` `REGRESS` and 34/34 upstream `toybox` suites / 496 checks), and passes 104/104 upstream `pjdfstest` VFS scripts on both `tmpfs` and `ext2`. Next: **Phase 7 (`netd`, `AF_UNIX`, TCP/IPv4/IPv6, unified `poll`/`select`/`epoll`, BSD `/usr/local`).**
+**Phase 7 in progress.** Fastix boots to a shell. The VirtIO network driver, local Unix sockets and shared event handling are in place. Internet sockets and multi-user boot are still ahead.
+
+## Phase 7 Checklist
+- [ ] QEMU DHCP, DNS, ping, HTTP download, TCP echo and throughput, IPv6 loopback. The ARP test exercises the driver only.
+- [x] `AF_UNIX` file passing. `tools/check.sh` ran `libc_unix` twice (42 checks each). The child read the expected 10 bytes at offset 7 through the received descriptor.
+- [x] Mixed epoll. `tools/check.sh` ran `libc_poll` twice (69 checks each). One set of 256 sockets, 64 pipes, 16 PTYs and two timers delivered 210 then 338 events with the expected data and no events left over.
 
 ## Phase 6 Checklist
 - [x] 6A `ttyd` (`docs/adr/0013-ttyd.md`): Rank 40 terminal & PTY server (`servers/ttyd/`, 17.0 KB <= 32 KB budget), full POSIX `<termios.h>` line discipline (`ldisc.{h,c}`, `test_ldisc` 200 fuzz seeds), `/dev/console`, `/dev/tty`, `/dev/ptmx`, `/dev/pts/0..31`, `VMIN`/`VTIME` all 4 cases, interruptible blocking reads (`EINTR`), job control (`TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPGRP`/`TIOCSPGRP`, `TIOCGSID`, `ISIG`, `SIGTTIN`, `TOSTOP`+`SIGTTOU`, `SIGWINCH`, `SIGHUP`), `uart_pl011` RX notification. QEMU: `musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak` (60 checks x2, 0 leaks).
@@ -28,6 +33,8 @@
 - [x] 4F `ext2`: read/write `ext2` on `virtio_blk` (`servers/vfsd/ext2_*.c`, `docs/adr/0006-ext2.md`): 1/2/4 KB blocks, direct to triple-indirect blocks, sparse files, fast/slow symlinks, hard links, directory `rename`, bitmaps, clean-unmount flag; file data in each file's page-cache pages with direct DMA, metadata through the `/dev/vda` cache with per-sector dirty tracking; `page_mkwrite` and `sync_fs` vnode ops; unlinked-but-open files freed on last close. Host tools: `tools/ext2img.py` (deterministic images + consistency checker). Verified across two QEMU boots per block size, checked on the host after each boot.
 
 ## Done Log
+- 2026-12-12: Added `/usr/local/{bin,sbin,include,lib}` and login PATH entries. The build now relinks static commands after Fastix library changes. `python3 tests/run_shell_tests.py --only interactive` passed on the new image and rejected the old layout and stale commands.
+- 2026-12-12: Phase 7A–7C verification ([ADR 0015](docs/adr/0015-netd.md)). Separated worker arrival and release notifications, bounded the signal test log without skipping records, and checked both directions of every socket pair. `tools/check.sh` passed 17 host and 100 QEMU tests including VirtIO ARP. Six planted faults caught. Eight simultaneous main boots also passed without a concurrent build.
 - 2026-12-12: **Phase 6 complete (`ttyd`, `/sbin/init`, `dash`/`toybox`/`onetrue-awk`, `pjdfstest`)**: added Rank 40 `servers/ttyd/` (17.0 KB <= 32 KB; full `<termios.h>`, PTYs `/dev/ptmx` + `/dev/pts/0..31`, job control, `VMIN`/`VTIME`, interruptible reads, `docs/adr/0013-ttyd.md`), `procd/ttylink.c`, `reboot`/`sysinfo`/`getgroups`/`setgroups` (`FASTIX_NGROUPS_MAX=32` synced to `procinfo` & `vfsd`), `vfsd` `mknodat` (`tmpfs` + `ext2` incl. `rdev`) and non-root `S_ISUID`/`S_ISGID` clearing on write/truncate, `socket()` `-EAFNOSUPPORT` for musl nscd fallback, `vfork` `procinfo` sync, PID 1 `userland/init/init.c`, `/etc/*`, pinned permissive `dash 0.5.12` + `toybox 0.8.11` (117 cmds) + `onetrue-awk 20250116` (`docs/adr/0014-init-and-userland.md`), `rootfs/mkrootfs.py`, `tools/build_shell.sh`, and `tests/run_shell_tests.py`. Verified: `tools/check.sh` ALL CHECKS PASSED (15/15 host incl. 200-seed `test_ldisc`, 73 main + 24 ext2 QEMU tests, 0 leaks); shell cold boot 0.225 s (TCG) / 12.68 MiB RAM; interactive PTY/job-control PASS; differential `dash`/`toybox`/`awk` byte-for-byte match; upstream `onetrue-awk` `REGRESS` 223/223 exact match; upstream `toybox` 34/34 suites (496 checks, 0 fail); upstream `pjdfstest` 104/104 on `tmpfs` & 104/104 on `ext2`; 4 planted bugs caught.
 - 2026-12-12: **Step 5F done (Phase 5 complete)**: added proof runner (`tools/fetch_phase5_suites.sh`, `tests/run_phase5_proof.py`, `tests/libc/suite_runner.c`, `tests/libc/sqlite_test.c`, `tests/libc/libc_hello_min.c`, `tools/ext2img.py --from-dir` + multi-block dirs) and fixed 6 OS gaps uncovered by SQLite3 and `libc-test`: POSIX `fcntl` record locks (`servers/vfsd/flock.{h,c}`, `libfastix_sys/vfs_call.c`), writable `/dev/shm` `tmpfs` + `tmpfs` `f_files`/`f_ffree`, `RLIMIT_{NOFILE,DATA,NPROC}` enforcement (`procinfo.rlim_nofile`, `vfsd/client.c`, `procd/vmspace.c`, `procd/proc.c`), VDSO `sigreturn` `tpidrro_el0` EP lookup (`arch/aarch64/vdso_tramp.S`), `vm_find_free()` fallback above `brk_end`, and raised `FASTIX_SIGQUEUE_MAX=128` / `FASTIX_PROCD_UT_NODES=8192`; `docs/adr/0012-phase5-proof.md`. Verified: `hello_min` 14,040 B (<= 24 KB), `libc-test` 320/326 (98.16% impl, 0 Fastix failures; 77/78 `api/`), unmodified Lua 5.4.7 `all.lua` PASS, unmodified SQLite 3.47.2 `sqlite_test` + `speedtest1` PASS, `libc_5f` (26 checks, 0 leaks), 4 planted bugs caught.
 - 2026-12-11: Roadmap: added Phase 13 (post-v1.0, last phase), the `riscv64` port, to `AGENTS.md` Section 12 (Sv39 address layout, thread-slot register, user clock, DMA coherence decided in an ADR first).
@@ -58,13 +65,17 @@
 - 2026-11-19: Phase 0 done (`54fe7c5`): seL4 17.0.0 boots procd in QEMU.
 
 ## Next Steps
-1. **Phase 7 (`netd`, sockets, `poll`/`epoll`, `AF_UNIX`, TCP/IP via `virtio-net`, plus `su`/`login`/`passwd`, `login:` prompt + `/etc/motd` + `/etc/rc.conf`, `/sbin/shutdown`, and BSD-style `/usr/local/{bin,sbin,lib,include}` + `PATH` in `rootfs/`).**
-2. **Phase 8 (`ld.so` + shared `libc.so`, `ext4` journaling, plus curated BSD tools `doas`, `vis`/`unvis`, `jot`, `ed`, `bc`/`dc`).**
+1. Phase 7D networking. Decide on the TCP/IP stack and packet buffers, then implement loopback, IPv4/IPv6, UDP and TCP over `virtio_net`.
+2. Add network utilities and verify DHCP, DNS, ping, HTTP, TCP echo and throughput in QEMU.
+3. Finish Phase 7 multi-user boot, login tools and shutdown.
 
 ## Known Issues & Open Questions
-- **Temporary static userland sizes until Phase 8 shared `libc.so` (owner decided 2026-12-12 to keep `AGENTS.md` budgets unchanged):** `toybox` is 418.6 KB (<= 600 KB) and the full shell boot image is 1.31 MiB (<= 4 MiB); static `dash` (154.2 KB vs 128 KB), `onetrue-awk` (174.7 KB vs 160 KB), and `init` (17.3 KB vs 15 KB) temporarily exceed targets due to static AArch64 `musl` + `libfastix_sys.a` (`docs/adr/0014-init-and-userland.md`).
-- **HVF cold boot not verified:** `qemu-system-aarch64 -accel hvf` rejects `gic-version=2` (`HVF does not support GICv2 emulation`), and Fastix's current `qemu-arm-virt` seL4 kernel targets GICv2 (`docs/adr/0001-sel4-config.md`). Cold boot on TCG is 0.225 s (<= 1.5 s budget).
-- **Phase 6 deferred/excluded test cases:** `timeout` requires Phase 7 `poll()`; `date` timezone tests require `/usr/share/zoneinfo` tzdata; `onetrue-awk` `t.randk`/`p.48b` differ in PRNG sequence (`musl random()` vs macOS BSD `random()`); `pjdfstest` scripts requiring Phase 7 `AF_UNIX` `bind()`, FreeBSD `chflags`, `EROFS`, `ETXTBSY`, >2 GB files, 65k links, or 4096-byte shell `dirgen_max` loops are excluded.
+- The Phase 7 shell filesystem run under load hit its 600 s limit after 104/104 tmpfs and 99/104 ext2 passes. The remaining five `utimensat` scripts passed on both filesystems in a separate boot.
+- Under concurrent builds and multiple QEMU instances, the signal test can exceed its 50 ms deadline and a main boot can exceed 60 seconds. With four QEMUs at once alongside shell builds, 15/20 full suites passed. Five missed the signal deadline and two of those timed out before the poll result. All 20 thread tests passed with no memory-count differences. The same five suites passed on serial retry (100/100 each).
+- Phase 7 ([ADR 0015](docs/adr/0015-netd.md)) supports local sockets only. Receive packets still use a copy. Epoll nesting is limited to one level. Poll callers retry when the 32 waiting slots fill.
+- Static `dash`, `awk` and `init` still exceed their targets (see Key Numbers). The owner kept the budgets unchanged pending shared libc in Phase 8 (ADR 0014).
+- **HVF cold boot not verified:** `qemu-system-aarch64 -accel hvf` rejects `gic-version=2` (`HVF does not support GICv2 emulation`), and Fastix's current `qemu-arm-virt` seL4 kernel targets GICv2 (`docs/adr/0001-sel4-config.md`). Phase 6 cold boot on TCG was 0.225 s (<= 1.5 s budget).
+- **Shell test exclusions:** The upstream `timeout` suite and socket-dependent filesystem scripts still need re-evaluation with Phase 7. The `date` timezone tests require `/usr/share/zoneinfo` tzdata; `onetrue-awk` `t.randk`/`p.48b` differ in PRNG sequence (`musl random()` vs macOS BSD `random()`); `pjdfstest` scripts requiring FreeBSD `chflags`, `EROFS`, `ETXTBSY`, >2 GB files, 65k links, or 4096-byte shell `dirgen_max` loops are excluded.
 - `tools/rules_allow.txt` lists 51 functions over 50 lines, `servers/vfsd/procfs.c` (876 lines), and 2 files with ARM-only code outside `arch/` (must move before the x86_64 port). Split/move them when next touched and delete their entries.
 - `procd` keeps thread records, reply objects, and other slab pages at their peak size (warm pools, never shrunk). Zero-leak tests must warm them to the same peak before the "before" snapshot, or pool growth looks like a leak.
 - On QEMU `virt`, 512-byte VirtIO-MMIO slots pack 8 per 4 KB page (`0x0a003000..0x0a003fff`), so `virtio_rng` and `virtio_blk` share a copy of that 4 KB MMIO page cap (isolated from PL011, PL031, GIC, and all RAM/DMA).
@@ -77,25 +88,26 @@
 - Phase 4 deliverables outside Steps 4A–4F: GPT/MBR partitions for `virtio_blk`, BSD `flock(2)` / blocking `F_SETLKW` / `F_OFD_*` locks (POSIX non-blocking `F_GETLK`/`F_SETLK` landed in 5F), and an isolated timer driver (`ticker.c` stays, ADR 0002).
 - Phase 5B (ADR 0008): bad pointers in file calls crash the program (`SIGSEGV`) instead of `EFAULT` (the copy into the I/O window happens in the program); a `SIGSEGV`/`SIGBUS` handler for a bad buffer in a file call runs inside the window section (its own file calls spoil that call; a `longjmp` out holds handlers until the thread's next file call); a signal for a thread waiting in `vfsd` waits for the answer (terminal reads go to `ttyd` and are interruptible).
 - Phase 5C (ADR 0009): `readv`/`writev` on a blocking pipe/eventfd runs outside `[__cp_begin, __cp_end)`, so `pthread_cancel` waits for it to return; `faccessat(..., AT_EACCESS)` in a setuid process passes `__WCLONE` to `wait4` (`-EINVAL`); `timer_create(..., SIGEV_THREAD)` uses `SIGEV_THREAD_ID` (not yet in `procd`); `FASTIX_MINSIGSTKSZ` grew from 2048 to 6144 to match musl AArch64.
-- Phase 5D/5F (ADRs 0010, 0012): `RLIMIT_NOFILE`, `RLIMIT_DATA` (brk), and `RLIMIT_NPROC` (total `procd` process count including servers) are enforced, while `RLIMIT_AS` and `RLIMIT_FSIZE` remain stored/inherited without enforcement; `F_SETLKW` returns `-EAGAIN` on conflict instead of blocking; `pause()` (`SYS_ppoll(0,0,0,0)`) returns `-ENOSYS` until Phase 7 `ppoll`; `times`/`getrusage`/`clock()`/`CLOCK_{PROCESS,THREAD}_CPUTIME_ID` approximate user CPU time from monotonic elapsed time since process start and `ru_maxrss` reports current resident pages rather than peak RSS; `ioctl(FIONREAD)` on pipes/eventfds returns `-ENOTTY`; `sched_{get,set}affinity` models single-CPU (CPU 0 only); `mremap(MREMAP_FIXED)` unmaps the destination range before moving.
+- Phase 5D/5F (ADRs 0010, 0012): `RLIMIT_NOFILE`, `RLIMIT_DATA` (brk), and `RLIMIT_NPROC` (total `procd` process count including servers) are enforced, while `RLIMIT_AS` and `RLIMIT_FSIZE` remain stored/inherited without enforcement; `F_SETLKW` returns `-EAGAIN` on conflict instead of blocking; `times`/`getrusage`/`clock()`/`CLOCK_{PROCESS,THREAD}_CPUTIME_ID` approximate user CPU time from monotonic elapsed time since process start and `ru_maxrss` reports current resident pages rather than peak RSS; `ioctl(FIONREAD)` on pipes/eventfds returns `-ENOTTY`; `sched_{get,set}affinity` models single-CPU (CPU 0 only); `mremap(MREMAP_FIXED)` unmaps the destination range before moving.
 - Phase 5E (ADR 0011): standalone callers not linking `libfastix_sys.a` (`vmtest`) still use the uncached inline `fastix_fd_rw()` helper; under >8 consecutive `-FASTIX_ESTALEFD` races in one call, `sys_fd_rw`/`vec_rw` stops retrying and returns `-EBADF`; `fdcache` tracks FDs `0..1023` (higher FDs fall back to `vfsd`).
 - Phase 5A: a first build needs network access to fetch compiler-rt (`.deps/`, 2.6 MB). `fastix-cc` builds static non-PIE programs only (no `-shared`/`-pie` until Phase 8). The sysroot is not cleaned when musl stops installing a header (only on a clean build).
 - Phase 6 (`ttyd`, ADR 0013): max 32 simultaneous PTYs (`/dev/pts/0..31`) and 32 concurrent parked TTY waiters; `ttyd` does not yet support POSIX `O_NOCTTY` on already-controlled consoles without `setsid` or `EXTPROC`/multi-console virtual terminals; `ttyd` crashes are not automatically restarted.
-- `timerfd_*` and `signalfd4` are not implemented yet (they can use `vfsd`'s FD table); `ITIMER_VIRTUAL`/`ITIMER_PROF` need CPU-time accounting (Phase 5–7).
+- `ITIMER_VIRTUAL`/`ITIMER_PROF` need CPU-time accounting (Phase 5–7).
 
 ## Key Numbers (QEMU TCG on Apple Silicon, debug kernel, Fastix code -O2)
 | Item | Measured | Budget |
 | :--- | :--- | :--- |
 | seL4 kernel `.text` + `.rodata` | 225,652 B | <= 250 KB |
-| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 106,368 B | <= 192 KB |
-| `devd` `.text` + `.rodata` | 19,251 B | <= 32 KB |
-| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 85,404 B | <= 160 KB |
-| `ttyd` `.text` + `.rodata` (termios + PTYs + job control) | 16,994 B | <= 32 KB |
-| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,750 B, `virtio_blk` 4,104 B, `fault_test` 212 B | <= 32 KB each |
+| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 115,400 B | <= 192 KB |
+| `devd` `.text` + `.rodata` | 19,420 B | <= 32 KB |
+| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 87,968 B | <= 160 KB |
+| `ttyd` `.text` + `.rodata` (termios + PTYs + job control) | 17,666 B | <= 32 KB |
+| `netd` local sockets and readiness | 22,511 B | <= 96 KB |
+| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,757 B, `virtio_blk` 4,104 B, `virtio_net` 6,609 B, `fault_test` 212 B | <= 32 KB each |
 | Minimal stripped static C `hello_min` (`-Os --gc-sections`) | 14,040 B (13.7 KB) | <= 24 KB (stretch <= 16 KB) |
-| Base userland stripped static ELFs | `toybox` 418.6 KB (<= 600 KB), `dash` 154.2 KB (vs 128 KB), `awk` 174.7 KB (vs 160 KB), `init` 17.3 KB (vs 15 KB) | see ADR 0014 |
-| Shell boot image (`build/shell-img/fastix-image.elf`) | 1.34 MiB | <= 4 MB (stretch <= 2.5 MB) |
-| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.225 s | <= 1.500 s (TCG) |
-| Idle boot-to-shell RAM consumption (`/proc/meminfo`) | 12.68 MiB | <= 16.0 MiB |
-| All QEMU `check.sh` tests (73 main + 24 ext2 in 5 boots) | ~29 s | whole run incl. 5 QEMU starts |
-| Phase 6 proof (`run_shell_tests.py`: interactive + diff + 223 awk REGRESS + 34 toybox suites + 208 pjdfstest) | ALL PASS | 0 failures |
+| Base userland stripped static ELFs | `toybox` 427.6 KiB (<= 600 KiB), `dash` 163.2 KiB (vs 128 KiB), `awk` 183.7 KiB (vs 160 KiB), `init` 26.3 KiB (vs 15 KiB) | see ADR 0014 |
+| Shell boot image (`build/shell-img/fastix-image.elf`) | 1.41 MiB | <= 4 MB (stretch <= 2.5 MB) |
+| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.351–1.413 s (2 runs under load) | <= 1.500 s (TCG) |
+| Idle boot-to-shell RAM consumption (`/proc/meminfo`) | 12.78 MiB | <= 16.0 MiB |
+| All QEMU `check.sh` tests (76 main + 24 ext2 in 5 boots) | 49.99 s | whole run incl. 5 QEMU starts |
+| `python3 tests/run_shell_tests.py` with separate `--only` runs | Interactive and all three comparisons passed, 223/223 awk cases and 34/34 toybox suites (496 checks). All 208 filesystem cases passed across two boots (see above). | 0 failed cases |
