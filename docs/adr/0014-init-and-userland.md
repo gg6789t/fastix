@@ -11,11 +11,12 @@ Phase 6 brings Fastix from running isolated test programs to cold-booting a real
 ## Decisions
 
 ### 1. PID 1 `/sbin/init` and Boot Auto-Detection
-- `userland/init/init.c` is a minimal static C17 PID 1 supervisor (~17.7 KB stripped) that:
-  1. Opens `/dev/console` on FDs 0/1/2 (acquiring the controlling terminal via `setsid()` + `TIOCSCTTY`),
-  2. Runs `/etc/rc` (if present and executable) and waits for it to exit,
-  3. Reaps orphaned zombies in a loop and spawns/respawns `/bin/sh -l` on `/dev/console`,
-  4. Handles `SIGTERM`/`SIGINT`/`SIGUSR1` cleanly by calling `sync()` and `reboot(RB_POWER_OFF)`.
+- `vfsd` mounts `/dev`, `/dev/shm` and `/proc` before PID 1 starts. PID 1 uses those mounts. Mounting a second `devfs` would hide the writable `/dev/shm` and give terminal paths a different filesystem ID from open terminal descriptors. The difference causes musl's `ttyname_r` to return `ENODEV`.
+- The static C17 supervisor in `userland/init/init.c` performs these steps.
+  1. Open `/dev/console` for standard input, output and error and prepare `/tmp` and `/root`.
+  2. Run `/etc/rc` through `/bin/sh` if present and wait for it to exit.
+  3. Start a login shell on the console and each available extra virtual terminal. Each child starts a session with `setsid()` and attaches its own controlling terminal with `TIOCSCTTY`.
+  4. Reap orphaned children and restart each login shell when it exits. Handle shutdown and restart signals by stopping processes, syncing filesystems and calling `reboot()`.
 - `procd` (`servers/procd/images.c` / `servers/procd/main.c`) checks `initramfs.cpio` for `/sbin/init` at boot: shell images (`tools/build_shell.sh`) embed `/sbin/init` and boot into the interactive system, while `tools/build.sh` builds the `vmtest` image without `/sbin/init` so `tools/check.sh` keeps running the automated kernel/server suite.
 
 ### 2. Pinned Permissive Base Userland (Zero GPL)

@@ -314,6 +314,27 @@ def build_image_with_extras(extra_args: list[str]) -> str:
     return os.path.join(SHELL_BUILD, "fastix-image.elf")
 
 
+def check_console_mounts(sess: QemuSession) -> list[str]:
+    failures = []
+    sess.send(b"cat /proc/mounts\n")
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    mounts = [line.split()[1:3] for line in out.splitlines() if len(line.split()) >= 3]
+    for path, fs in [(b"/dev", b"devfs"), (b"/proc", b"procfs"), (b"/dev/shm", b"tmpfs")]:
+        if not ok or [kind for target, kind in mounts if target == path] != [fs]:
+            failures.append(f"FAIL: expected one {fs!r} mount at {path!r}, got {out!r}")
+
+    sess.send(b"tty && tty </dev/tty1 && tty </dev/tty\n")
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    if not ok or out.splitlines().count(b"/dev/console") != 3:
+        failures.append(f"FAIL: console, alias or controlling terminal lookup {out!r}")
+
+    sess.send(b"echo shm-ok >/dev/shm/probe && cat /dev/shm/probe && rm /dev/shm/probe && echo removed\n")
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    if not ok or b"\nshm-ok\nremoved\n" not in out.replace(b"\r\n", b"\n"):
+        failures.append(f"FAIL: /dev/shm write, read or unlink {out!r}")
+    return failures
+
+
 def test_interactive_boot_and_jobctl() -> tuple[bool, list[str]]:
     notes = []
     image = build_image_with_extras([])
@@ -341,6 +362,12 @@ def test_interactive_boot_and_jobctl() -> tuple[bool, list[str]]:
     if used_mib > 16.0:
         sess.close(1.0)
         return False, notes + [f"FAIL: RAM {used_mib:.2f} MiB > 16 MiB"]
+
+    failures = check_console_mounts(sess)
+    if failures:
+        sess.close(1.0)
+        return False, notes + failures
+    notes.append("boot mounts, console names and writable /dev/shm: PASS")
 
     # Install two temporary commands in the guest and resolve them from a child shell.
     sess.send(

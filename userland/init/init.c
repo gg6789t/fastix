@@ -8,11 +8,9 @@
 #include <fastix/console.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
-#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -62,12 +60,9 @@ static void open_console(void)
     }
 }
 
-static void mount_base_fs(void)
+static void prepare_directories(void)
 {
-    (void)mkdir("/proc", 0555);
-    (void)mount("proc", "/proc", "procfs", 0, NULL);
-    (void)mkdir("/dev", 0755);
-    (void)mount("dev", "/dev", "devfs", 0, NULL);
+    /* vfsd already mounted /proc, /dev and /dev/shm before starting init. */
     (void)mkdir("/tmp", 01777);
     (void)mkdir("/root", 0700);
 }
@@ -177,7 +172,7 @@ static pid_t start_terminal(unsigned vt)
 int main(void)
 {
     open_console();
-    mount_base_fs();
+    prepare_directories();
     install_signals();
     run_rc();
 

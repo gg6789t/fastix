@@ -138,6 +138,20 @@ def test_session(d, log, prompt, ref):
     print(f"RAM used with {COUNT} terminals: {(total-free)/1024:.2f} MiB")
 
 
+def test_terminal_names(d, log, prompt, ref):
+    # TTY2 was checked after respawn. Check the remaining sessions in place.
+    d.keys("t", "t", "y", "ret")
+    d.expect("console name", lambda p: b"fastix# tty\r\n/dev/console\r\nfastix# " in log.read_bytes()
+             and cells(p, 3, 0, 8) == prompt)
+    for i in range(3, COUNT + 1):
+        d.keys(f"ctrl-alt-f{i}")
+        d.expect(f"tty{i} restored prompt", lambda p: cells(p, 3, 0, 8) == prompt
+                 and cells(p, 0, 8, 1) == cells(ref, 5, i, 1))
+        d.keys("t", "t", "y", "ret")
+        d.expect(f"tty{i} name matches device", lambda p: cells(p, 5, 0, 8) == prompt
+                 and cells(p, 4, 0, 9) == cells(p, 0, 0, 9))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as conn:
         directory = Path(tmp)
@@ -157,6 +171,7 @@ def main():
                 d = Display(directory, conn, vm)
                 prompt, ref = test_vts(d, log)
                 test_session(d, log, prompt, ref)
+                test_terminal_names(d, log, prompt, ref)
                 d.command("quit")
             except Exception:
                 print(log.read_text(errors="replace")[-800:])
@@ -165,7 +180,7 @@ def main():
                 if vm.poll() is None:
                     vm.terminate()
                 vm.wait(timeout=5)
-    print(f"PASS: {COUNT} virtual consoles, keyboard, session restart, Ctrl-C and scroll")
+    print(f"PASS: {COUNT} virtual consoles, tty names, keyboard, session restart, Ctrl-C and scroll")
 
 
 if __name__ == "__main__":

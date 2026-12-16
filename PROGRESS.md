@@ -9,7 +9,7 @@
 - [x] Mixed epoll. `tools/check.sh` ran `libc_poll` twice (69 checks each). One set of 256 sockets, 64 pipes, 16 PTYs and two timers delivered 210 then 338 events with the expected data and no events left over.
 
 ## Phase 6 Checklist
-- [x] 6A `ttyd` (`docs/adr/0013-ttyd.md`): Rank 40 terminal & PTY server (`servers/ttyd/`, 17.0 KB <= 32 KB budget), full POSIX `<termios.h>` line discipline (`ldisc.{h,c}`, `test_ldisc` 200 fuzz seeds), `/dev/console`, `/dev/tty`, `/dev/ptmx`, `/dev/pts/0..31`, `VMIN`/`VTIME` all 4 cases, interruptible blocking reads (`EINTR`), job control (`TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPGRP`/`TIOCSPGRP`, `TIOCGSID`, `ISIG`, `SIGTTIN`, `TOSTOP`+`SIGTTOU`, `SIGWINCH`, `SIGHUP`), `uart_pl011` RX notification. QEMU: `musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak` (60 checks x2, 0 leaks).
+- [x] 6A `ttyd` (`docs/adr/0013-ttyd.md`): Rank 40 terminal & PTY server (`servers/ttyd/`, 19,410 B <= 32 KB budget), full POSIX `<termios.h>` line discipline (`ldisc.{h,c}`, `test_ldisc` 200 fuzz seeds), `/dev/console`, `/dev/tty`, `/dev/ptmx`, `/dev/pts/0..31`, `VMIN`/`VTIME` all 4 cases, interruptible blocking reads (`EINTR`), job control (`TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPGRP`/`TIOCSPGRP`, `TIOCGSID`, `ISIG`, `SIGTTIN`, `TOSTOP`+`SIGTTOU`, `SIGWINCH`, `SIGHUP`), `uart_pl011` RX notification. QEMU: `musl_tty_pty_termios_vmin_vtime_jobctl_zero_leak` (62 checks x2, 0 leaks).
 - [x] 6B PID 1 `/sbin/init` & system calls (`docs/adr/0014-init-and-userland.md`): `FASTIX_SYS_reboot`, `FASTIX_SYS_sysinfo`, `FASTIX_SYS_getgroups`/`setgroups` (`FASTIX_NGROUPS_MAX=32` synced to `procinfo` & `vfsd`), `mknodat` (`tmpfs` + `ext2`), non-root `S_ISUID`/`S_ISGID` clearing on write/truncate, `socket()` `-EAFNOSUPPORT` nscd fallback, `/sbin/init` (`userland/init/init.c`, 17.3 KB), `/etc/{rc,passwd,group,fstab,profile}`. QEMU: `musl_groups_access_chown_setid_bits_zero_leak` (29 checks, 0 leaks).
 - [x] 6C Base userland & rootfs (`userland/INVENTORY.md`, `tools/fetch_userland.sh`, `userland/build_userland.sh`, `rootfs/mkrootfs.py`, `tools/build_shell.sh`): pinned permissive upstreams (`dash 0.5.12`, `toybox 0.8.11` with 117 allowlisted commands, `onetrue-awk 20250116`). Cold boot to `fastix# ` prompt: **0.225 s** (TCG, budget <= 1.5 s), idle RAM **12.68 MiB** (<= 16 MiB), shell image **1.34 MiB** (<= 4 MiB).
 - [x] 6D Verification (`tests/run_shell_tests.py`): interactive console/PTY editing + pipes + `Ctrl-C`/`Ctrl-Z`/`jobs`/`bg`/`fg`/`stty`/`poweroff` PASS; differential `dash` (11-section POSIX corpus, 1070 B) + `toybox` (1067 B) + `awk` (668 B) **exact byte-for-byte match** vs host; upstream `onetrue-awk` `REGRESS` (`Compare.t` + `Compare.p`) **223/223 exact byte-for-byte match**; upstream `toybox` tests **34/34 suites (496 checks, 0 failures)**; upstream `pjdfstest` **104/104 PASS on `tmpfs` & 104/104 PASS on `ext2`**; 4 planted bugs caught.
@@ -33,7 +33,8 @@
 - [x] 4F `ext2`: read/write `ext2` on `virtio_blk` (`servers/vfsd/ext2_*.c`, `docs/adr/0006-ext2.md`): 1/2/4 KB blocks, direct to triple-indirect blocks, sparse files, fast/slow symlinks, hard links, directory `rename`, bitmaps, clean-unmount flag; file data in each file's page-cache pages with direct DMA, metadata through the `/dev/vda` cache with per-sector dirty tracking; `page_mkwrite` and `sync_fs` vnode ops; unlinked-but-open files freed on last close. Host tools: `tools/ext2img.py` (deterministic images + consistency checker). Verified across two QEMU boots per block size, checked on the host after each boot.
 
 ## Done Log
-- 2026-12-12 — Native QEMU console. Added VirtIO GPU and keyboard drivers, six switchable TTYs and serial access on TTY1. The initial display test passed all six screens, restart, Ctrl-C and scrolling at 15.21 MiB. The expanded test fails at terminal name lookup. Launch with `tools/build_shell.sh` then `tools/run_console.py` and switch with Ctrl+Alt+F1 through F6.
+- 2026-12-16 — PID 1 keeps the original mounts. `python3 tests/run_console_tests.py` verified all six terminal names and `python3 tests/run_shell_tests.py --only interactive` verified serial lookup and writable `/dev/shm`. Both caught planted faults. `tools/check.sh` passed 18 host and 100 QEMU tests. All 20 repeats of `python3 tests/run_qemu_tests.py --quiet` passed.
+- 2026-12-12 — Native QEMU console. Added VirtIO GPU and keyboard drivers, six switchable TTYs and serial access on TTY1. The initial display test passed all six screens, restart, Ctrl-C and scrolling at 15.21 MiB. The expanded test exposed a terminal name lookup failure, fixed on 2026-12-16. Launch with `tools/build_shell.sh` then `tools/run_console.py` and switch with Ctrl+Alt+F1 through F6.
 - 2026-12-12: Added `/usr/local/{bin,sbin,include,lib}` and login PATH entries. The build now relinks static commands after Fastix library changes. `python3 tests/run_shell_tests.py --only interactive` passed on the new image and rejected the old layout and stale commands.
 - 2026-12-12: Phase 7A–7C verification ([ADR 0015](docs/adr/0015-netd.md)). Separated worker arrival and release notifications, bounded the signal test log without skipping records, and checked both directions of every socket pair. `tools/check.sh` passed 17 host and 100 QEMU tests including VirtIO ARP. Six planted faults caught. Eight simultaneous main boots also passed without a concurrent build.
 - 2026-12-12: **Phase 6 complete (`ttyd`, `/sbin/init`, `dash`/`toybox`/`onetrue-awk`, `pjdfstest`)**: added Rank 40 `servers/ttyd/` (17.0 KB <= 32 KB; full `<termios.h>`, PTYs `/dev/ptmx` + `/dev/pts/0..31`, job control, `VMIN`/`VTIME`, interruptible reads, `docs/adr/0013-ttyd.md`), `procd/ttylink.c`, `reboot`/`sysinfo`/`getgroups`/`setgroups` (`FASTIX_NGROUPS_MAX=32` synced to `procinfo` & `vfsd`), `vfsd` `mknodat` (`tmpfs` + `ext2` incl. `rdev`) and non-root `S_ISUID`/`S_ISGID` clearing on write/truncate, `socket()` `-EAFNOSUPPORT` for musl nscd fallback, `vfork` `procinfo` sync, PID 1 `userland/init/init.c`, `/etc/*`, pinned permissive `dash 0.5.12` + `toybox 0.8.11` (117 cmds) + `onetrue-awk 20250116` (`docs/adr/0014-init-and-userland.md`), `rootfs/mkrootfs.py`, `tools/build_shell.sh`, and `tests/run_shell_tests.py`. Verified: `tools/check.sh` ALL CHECKS PASSED (15/15 host incl. 200-seed `test_ldisc`, 73 main + 24 ext2 QEMU tests, 0 leaks); shell cold boot 0.225 s (TCG) / 12.68 MiB RAM; interactive PTY/job-control PASS; differential `dash`/`toybox`/`awk` byte-for-byte match; upstream `onetrue-awk` `REGRESS` 223/223 exact match; upstream `toybox` 34/34 suites (496 checks, 0 fail); upstream `pjdfstest` 104/104 on `tmpfs` & 104/104 on `ext2`; 4 planted bugs caught.
@@ -71,7 +72,7 @@
 3. Finish Phase 7 multi-user boot, login tools and shutdown.
 
 ## Known Issues & Open Questions
-- Console checkpoint. `python3 tests/run_console_tests.py` fails when `tty` reports "not a tty" on TTY2. Also seen on the console despite correct `readlink /proc/self/fd/0` and `stty size`. Check PID 1 mounting /dev again after vfsd mounts it. US keyboard, ASCII and a subset of ANSI controls only. `tools/check.sh` passed 18 host and 100 QEMU tests before the final alias, startup and test edits. The final tree needs a fresh run.
+- The native QEMU console supports a US keyboard, ASCII output and a subset of ANSI controls.
 - The Phase 7 shell filesystem run under load hit its 600 s limit after 104/104 tmpfs and 99/104 ext2 passes. The remaining five `utimensat` scripts passed on both filesystems in a separate boot.
 - Under concurrent builds and multiple QEMU instances, the signal test can exceed its 50 ms deadline and a main boot can exceed 60 seconds. With four QEMUs at once alongside shell builds, 15/20 full suites passed. Five missed the signal deadline and two of those timed out before the poll result. All 20 thread tests passed with no memory-count differences. The same five suites passed on serial retry (100/100 each).
 - Phase 7 ([ADR 0015](docs/adr/0015-netd.md)) supports local sockets only. Receive packets still use a copy. Epoll nesting is limited to one level. Poll callers retry when the 32 waiting slots fill.
@@ -100,16 +101,16 @@
 | Item | Measured | Budget |
 | :--- | :--- | :--- |
 | seL4 kernel `.text` + `.rodata` | 225,652 B | <= 250 KB |
-| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 115,400 B | <= 192 KB |
-| `devd` `.text` + `.rodata` | 19,420 B | <= 32 KB |
-| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 87,968 B | <= 160 KB |
-| `ttyd` `.text` + `.rodata` (termios + PTYs + job control) | 17,666 B | <= 32 KB |
-| `netd` local sockets and readiness | 22,511 B | <= 96 KB |
-| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,757 B, `virtio_blk` 4,104 B, `virtio_net` 6,609 B, `fault_test` 212 B | <= 32 KB each |
+| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 115,588 B | <= 192 KB |
+| `devd` `.text` + `.rodata` | 19,716 B | <= 32 KB |
+| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 88,048 B | <= 160 KB |
+| `ttyd` `.text` + `.rodata` (termios + PTYs + job control) | 19,410 B | <= 32 KB |
+| `netd` local sockets and readiness | 22,516 B | <= 96 KB |
+| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,762 B, `virtio_blk` 4,104 B, `virtio_net` 6,614 B, `virtio_gpu` 7,080 B, `virtio_keyboard` 3,644 B, `fault_test` 212 B | <= 32 KB each |
 | Minimal stripped static C `hello_min` (`-Os --gc-sections`) | 14,040 B (13.7 KB) | <= 24 KB (stretch <= 16 KB) |
-| Base userland stripped static ELFs | `toybox` 427.6 KiB (<= 600 KiB), `dash` 163.2 KiB (vs 128 KiB), `awk` 183.7 KiB (vs 160 KiB), `init` 26.3 KiB (vs 15 KiB) | see ADR 0014 |
-| Shell boot image (`build/shell-img/fastix-image.elf`) | 1.41 MiB | <= 4 MB (stretch <= 2.5 MB) |
-| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.351–1.413 s (2 runs under load) | <= 1.500 s (TCG) |
-| Idle boot-to-shell RAM consumption (`/proc/meminfo`) | 12.78 MiB | <= 16.0 MiB |
-| All QEMU `check.sh` tests (76 main + 24 ext2 in 5 boots) | 49.99 s | whole run incl. 5 QEMU starts |
+| Base userland stripped static ELFs | `toybox` 427.6 KiB (<= 600 KiB), `dash` 163.2 KiB (vs 128 KiB), `awk` 183.7 KiB (vs 160 KiB), `init` 26.4 KiB (vs 15 KiB) | see ADR 0014 |
+| Shell boot image (`build/shell-img/fastix-image.elf`) | 1.44 MiB | <= 4 MB (stretch <= 2.5 MB) |
+| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.193 s (serial) | <= 1.500 s (TCG) |
+| Idle boot-to-shell RAM consumption (`/proc/meminfo`) | 12.78 MiB serial, 15.21 MiB with six VTs | <= 16.0 MiB |
+| All QEMU `check.sh` tests (76 main + 24 ext2 in 5 boots) | 31.99 s | sum of 5 QEMU boot runs |
 | `python3 tests/run_shell_tests.py` with separate `--only` runs | Interactive and all three comparisons passed, 223/223 awk cases and 34/34 toybox suites (496 checks). All 208 filesystem cases passed across two boots (see above). | 0 failed cases |

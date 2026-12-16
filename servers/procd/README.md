@@ -40,7 +40,7 @@ calls in a single-threaded event loop.
     `FASTIX_SRV_GET_DRV_EP`, `FASTIX_SRV_PCACHE_{ALLOC,FREE,INVALIDATE,WRPROTECT,DMA_BEGIN,DMA_END}`,
     and `procfs` queries (`FASTIX_SRV_SYS_INFO`, `FASTIX_SRV_PROC_{NEXT,INFO,TEXT,MAP}`).
   - From `ttyd` (`FASTIX_SRVID_TTYD`, rank 40 → 10, `ttylink.c`): `FASTIX_SRV_TTY_*` and
-    `FASTIX_SRV_GET_DRV_EP` (`UART` only).
+    `FASTIX_SRV_GET_DRV_EP` for the UART, display and keyboard drivers.
   - From `netd` (`FASTIX_SRVID_NETD`, rank 40 → 10, `netlink.c`): `FASTIX_SRV_GET_DRV_EP`
     (`VIRTIO_NET` only), `FASTIX_SRV_NET_{POLL_CANCEL,SET_TIMER,SIGNAL_PID,POLL_PROCD,SIG_PENDING}`; shares
     the 4 KB `tty_ready_frame` (`FASTIX_TTY_READY_VADDR`, RW in `ttyd`, RO in `netd`).

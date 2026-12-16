@@ -122,7 +122,7 @@ static void t_fdcache(void)
 static void t_tty(void)
 {
     static struct run r;
-    const char *want = "libc_tty: 60 checks, 0 failed\n";
+    const char *want = "libc_tty: 62 checks, 0 failed\n";
     bool ok = run_capture("/bin/libc_tty", &r) && expect(&r, want, 0);
     struct vm_test_stats pbefore = vmtest_get_stats();
     struct vfs_counts vbefore = v_counts();
