@@ -91,6 +91,9 @@ static int64_t fill_statfs_mount(const struct mount *m, struct fastix_statfs *st
         st->f_frsize = FASTIX_PAGE_SIZE;
         st->f_namelen = FASTIX_NAME_MAX;
     }
+    if (m != NULL && m->read_only) {
+        st->f_flags |= FASTIX_ST_RDONLY;
+    }
     st->f_fsid[0] = m != NULL ? (int32_t)m->id : 0;
     return 0;
 }
@@ -149,6 +152,9 @@ static int64_t apply_utimes(struct vnode *v, const struct cred *cr,
 {
     if (ts != NULL && ts[0].tv_nsec == FASTIX_UTIME_OMIT && ts[1].tv_nsec == FASTIX_UTIME_OMIT) {
         return 0;
+    }
+    if (v->mnt->read_only) {
+        return -FASTIX_EROFS;
     }
     bool to_now =
         ts == NULL || (ts[0].tv_nsec == FASTIX_UTIME_NOW && ts[1].tv_nsec == FASTIX_UTIME_NOW);
@@ -236,6 +242,9 @@ static int64_t chown_vnode(struct vnode *v, const struct cred *cr, uint32_t uid,
     }
     if (uid == UINT32_MAX && gid == UINT32_MAX) {
         return 0;
+    }
+    if (v->mnt->read_only) {
+        return -FASTIX_EROFS;
     }
     if (uid != UINT32_MAX) {
         v->uid = uid;

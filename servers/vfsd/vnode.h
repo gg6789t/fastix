@@ -120,6 +120,7 @@ struct mount {
     struct vnode *root;       /* reference held while mounted */
     struct vnode *mountpoint; /* directory it covers (reference), NULL for "/" */
     struct mount *parent;
+    bool read_only;      /* permanent boot mount, sealed before the first client */
     const char *fs_type; /* "tmpfs", "devfs", "procfs", ... */
 };
 
@@ -151,7 +152,7 @@ static inline bool vnode_is_blk(const struct vnode *v)
 void vnode_get(struct vnode *v);
 void vnode_put(struct vnode *v); /* frees it once refs and nlink are both 0 */
 
-/* Permission check: mask of FASTIX_R_OK | W_OK | X_OK. Returns 0 or -EACCES. */
+/* Permission check: mask of FASTIX_R_OK | W_OK | X_OK. Returns 0, -EACCES or -EROFS. */
 int vnode_access(const struct vnode *v, const struct cred *cr, uint32_t mask);
 
 /* Sticky-directory rule for removing/renaming `v` out of `dir`: 0 or -EPERM. */
@@ -170,8 +171,8 @@ void vfs_now(struct fastix_timespec *ts);
 /* Page source for every slab cache in vfsd (vfsd: mmap; host tests: malloc). */
 struct slab_provider vfs_page_provider(void);
 
-/* Mount table. */
-#define VFS_MAX_MOUNTS 16
+/* Follow mounts, consuming the caller's reference and returning a new one. */
+struct vnode *vnode_cross_down(struct vnode *v);
 
 /* Makes `root` the root filesystem ("/"); takes the caller's reference. */
 LIBOS_MUST_CHECK int vfs_mount_root(struct vnode *root, struct mount **out);

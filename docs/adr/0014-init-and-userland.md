@@ -23,8 +23,27 @@ Phase 6 brings Fastix from running isolated test programs to cold-booting a real
 All base userland sources are fetched and verified by SHA-256 / commit hash into `.deps/userland/` via `tools/fetch_userland.sh` (never modifying `third_party/`):
 - **`dash 0.5.12`** (BSD-3-Clause, SHA-256 `6a474ac4...`) as `/bin/sh` — zero patches.
 - **`toybox 0.8.11`** (0BSD, SHA-256 `83a3a88c...`) as `/bin/toybox` + applets allowlisted in `userland/toybox/fastix.config` (117 commands) — one 2-line patch (`userland/toybox/patches/0001-stty-drop-unused-linux-tty-h.patch`) replacing unused `<linux/tty.h>` with `#ifndef NR_LDISCS #define NR_LDISCS 30`.
-- **`onetrue-awk 20250116`** (BWK / MIT-style, SHA-256 `e031b1e1...`) as `/usr/bin/awk` (`/bin/awk` symlink) — zero patches.
+- **`onetrue-awk 20250116`** (BWK / MIT-style, SHA-256 `e031b1e1...`) as `/bin/awk` with an alias at `/usr/bin/awk`. No patches.
 - **`pjdfstest`** (commit `85a8aea9...`, test tool only, never in the normal rootfs) — compiled unmodified with `fastix-cc`.
+
+#### Program layout decision (2026-12-16)
+
+Fastix ships commands in `/bin` and administration tools in `/sbin`. Manual
+installs use the corresponding directories under `/usr`. This replaces the
+separate local hierarchy planned in Phase 7. PID 1, the boot script and
+login shells all use `PATH=/bin:/sbin:/usr/bin:/usr/sbin`.
+
+The file server mounts separate filesystems at `/bin` and `/sbin` before
+unpacking the boot archive. It then makes both read-only for the entire
+boot. Even root cannot unmount or cover them. Symbolic links resolve to
+the target filesystem, so updates through `/usr/bin/awk` also fail.
+Hard links cannot cross these filesystem boundaries. Use symbolic links
+for aliases. Manual install directories remain writable by root.
+
+The four directories `/usr/local/{bin,sbin,lib,include}` link to their
+counterparts under `/usr`. The image builder translates these prefixes in
+`--dir` and `--file` destinations because the boot archive unpacker requires
+real parent directories. Other paths under `/usr/local` remain independent.
 
 ### 3. OS Fixes Uncovered by Real Userland & Compliance Suites
 Running unmodified `dash`, `toybox`, `onetrue-awk`, and `pjdfstest` uncovered six real OS edge cases, all fixed cleanly:

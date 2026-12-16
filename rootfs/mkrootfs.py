@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Build a deterministic Fastix boot rootfs CPIO archive (rootfs.cpio).
 
-Packs /sbin/init, /bin/sh (dash), /usr/bin/awk (onetrue-awk), /bin/toybox +
+Packs /sbin/init, /bin/sh (dash), /bin/awk (onetrue-awk), /bin/toybox +
 all enabled applet symlinks, /etc/{rc,passwd,group,fstab,profile,hostname},
 isolated driver ELFs (/lib/drivers/*), and optional extra files or scripts.
 """
 
 import argparse
 import os
+from pathlib import PurePosixPath
 import re
 import sys
 
@@ -16,6 +17,15 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import mkinitramfs as cpio  # noqa: E402
 
 SBIN_LINKS = {"reboot", "poweroff", "halt", "mount", "umount", "chroot"}
+INSTALL_DIRS = ("bin", "sbin", "lib", "include")
+
+
+def install_path(path: str) -> str:
+    """The boot unpacker requires real parent directories for archive entries."""
+    parts = PurePosixPath(path.lstrip("/")).parts
+    if len(parts) >= 3 and parts[:2] == ("usr", "local") and parts[2] in INSTALL_DIRS:
+        return "/".join(("usr", *parts[2:]))
+    return path
 
 
 def toybox_applets(toybox_build: str) -> list[str]:
@@ -70,13 +80,7 @@ def main() -> int:
         ("bin", 0o755),
         ("sbin", 0o755),
         ("usr", 0o755),
-        ("usr/bin", 0o755),
-        ("usr/sbin", 0o755),
         ("usr/local", 0o755),
-        ("usr/local/bin", 0o755),
-        ("usr/local/sbin", 0o755),
-        ("usr/local/lib", 0o755),
-        ("usr/local/include", 0o755),
         ("dev", 0o755),
         ("proc", 0o555),
         ("tmp", 0o1777),
@@ -88,22 +92,26 @@ def main() -> int:
     ]
     for path, mode in base_dirs:
         add_dir(path, mode)
+    for name in INSTALL_DIRS:
+        add_dir(f"usr/{name}", 0o755)
+        add_link(f"usr/local/{name}", f"/usr/{name}")
     for spec in args.dir:
         path, mode = cpio.parse_mode(spec, 0o755)
-        add_dir(path, mode)
+        add_dir(install_path(path), mode)
 
     # Core userland binaries
     add_file("sbin/init", os.path.join(ul, "init.stripped"), 0o755)
     add_file("bin/sh", os.path.join(ul, "dash", "src", "dash.stripped"), 0o755)
     add_file("bin/toybox", os.path.join(ul, "toybox", "toybox.stripped"), 0o755)
-    add_file("usr/bin/awk", os.path.join(ul, "awk", "awk.stripped"), 0o755)
-    add_link("bin/awk", "../usr/bin/awk")
+    add_file("bin/awk", os.path.join(ul, "awk", "awk.stripped"), 0o755)
+    add_link("usr/bin/awk", "/bin/awk")
 
     # Toybox symlinks
     for name in toybox_applets(os.path.join(ul, "toybox")):
-        add_link(f"bin/{name}", "toybox")
         if name in SBIN_LINKS:
             add_link(f"sbin/{name}", "../bin/toybox")
+        else:
+            add_link(f"bin/{name}", "toybox")
 
     # /etc configuration files
     add_text("etc/hostname", "fastix\n", 0o644)
@@ -120,7 +128,7 @@ def main() -> int:
     for spec in args.file:
         dst, rest = spec.split("=", 1)
         src, mode = cpio.parse_mode(rest, 0o755)
-        add_file(dst, src, mode)
+        add_file(install_path(dst), src, mode)
 
     cpio.append_entry(out, 0, 0, 1, "TRAILER!!!", b"")
     tmp = args.out + ".tmp"

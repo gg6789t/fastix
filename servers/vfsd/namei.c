@@ -21,18 +21,6 @@ void walk_done(struct walk *w)
     }
 }
 
-/* Moves down into whatever is mounted on v (consumes the reference to v). */
-static struct vnode *cross_down(struct vnode *v)
-{
-    while (v->covered != NULL) {
-        struct vnode *r = v->covered->root;
-        vnode_get(r);
-        vnode_put(v);
-        v = r;
-    }
-    return v;
-}
-
 /* ".." of cur, never above `root` and across mount boundaries. New reference or NULL. */
 static struct vnode *dotdot(struct vnode *cur, struct vnode *root)
 {
@@ -109,7 +97,7 @@ static int step(struct vnode *cur, struct vnode *root, const char *comp, size_t 
     }
     int err = cur->ops->lookup(cur, comp, len, next);
     if (err == 0) {
-        *next = cross_down(*next);
+        *next = vnode_cross_down(*next);
     }
     return err;
 }

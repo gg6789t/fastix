@@ -185,7 +185,7 @@ void run_libc_tests(void)
     t_program("musl_5f_flock_devshm_statvfs_rlimits_sigfork_zero_leak", "/bin/libc_5f",
               "libc_5f: 26 checks, 0 failed\n");
     t_program("musl_groups_access_chown_setid_bits_zero_leak", "/bin/libc_groups",
-              "libc_groups: 29 checks, 0 failed\n");
+              "libc_groups: 55 checks, 0 failed\n");
     t_fdcache();
     t_tty();
     t_unix();

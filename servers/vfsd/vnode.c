@@ -20,11 +20,25 @@ void vnode_put(struct vnode *v)
     }
 }
 
+struct vnode *vnode_cross_down(struct vnode *v)
+{
+    while (v->covered != NULL) {
+        struct vnode *r = v->covered->root;
+        vnode_get(r);
+        vnode_put(v);
+        v = r;
+    }
+    return v;
+}
+
 int vnode_access(const struct vnode *v, const struct cred *cr, uint32_t mask)
 {
+    if ((mask & FASTIX_W_OK) && v->mnt != NULL && v->mnt->read_only) {
+        return -FASTIX_EROFS;
+    }
     uint32_t mode = v->mode;
     if (cr->uid == 0) {
-        /* root may read and write anything; it may execute only if someone may, or a dir */
+        /* root still needs an execute bit for non-directories */
         bool any_x = (mode & 0111u) != 0 || vnode_is_dir(v);
         return (mask & FASTIX_X_OK) && !any_x ? -FASTIX_EACCES : 0;
     }
@@ -109,6 +123,9 @@ int vfs_mount_typed(struct vnode *on, struct vnode *root, const char *fs_type)
     if (!vnode_is_dir(on)) {
         return -FASTIX_ENOTDIR;
     }
+    if (on->mnt->read_only) {
+        return -FASTIX_EROFS;
+    }
     if (on->covered != NULL) {
         return -FASTIX_EBUSY;
     }
@@ -146,7 +163,7 @@ int vfs_umount(struct vnode *root)
     if (m->root != root || m->mountpoint == NULL) {
         return -FASTIX_EINVAL; /* not a mounted root, or the root filesystem */
     }
-    if (m->refs != 2) {
+    if (m->read_only || m->refs != 2) {
         return -FASTIX_EBUSY; /* only the mount and the caller may hold references */
     }
     m->mountpoint->covered = NULL;

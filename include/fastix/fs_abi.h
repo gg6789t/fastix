@@ -162,6 +162,10 @@ struct fastix_dirent64 {
 #define FASTIX_FIONCLEX   0x5450u
 #define FASTIX_FIOCLEX    0x5451u
 
+/* Two additional slots for the boot program trees preserve runtime mount capacity. */
+#define VFS_MAX_MOUNTS   (16u + 2u)
+#define FASTIX_ST_RDONLY 1u
+
 /* statfs() filesystem magic numbers (match Linux). */
 #define FASTIX_TMPFS_MAGIC      0x01021994ULL
 #define FASTIX_DEVFS_MAGIC      0x00001373ULL

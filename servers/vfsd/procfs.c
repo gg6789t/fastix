@@ -318,7 +318,7 @@ static size_t gen_mounts(struct sbuf *b)
         sb_str(b, mp);
         sb_ch(b, ' ');
         sb_str(b, fstype);
-        sb_str(b, " rw 0 0\n");
+        sb_str(b, m->read_only ? " ro 0 0\n" : " rw 0 0\n");
     }
     return b->len;
 }

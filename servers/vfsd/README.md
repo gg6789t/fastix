@@ -9,8 +9,9 @@ disk filesystem. Design decisions: `docs/adr/0003-vfsd-core.md`,
 
 - **How it runs:** `procd` starts it as a system process (PID 2) with `initramfs.cpio` mapped
   read-only at `FASTIX_VFSD_INITRAMFS_BASE` and a reserved 128 MB page-cache window at
-  `FASTIX_VFSD_PCACHE_BASE`. At startup `vfsd` initializes the unified page cache, unpacks
-  `initramfs.cpio` into the root `tmpfs`, mounts `devfs` on `/dev`, a writable 16 MB `tmpfs` on
+  `FASTIX_VFSD_PCACHE_BASE`. It unpacks the archive into the root `tmpfs` and separate
+  `tmpfs` mounts for `/bin` and `/sbin`. Before serving clients it makes both program mounts
+  permanently read-only, even for root. It mounts `devfs` on `/dev`, a writable 16 MB `tmpfs` on
   `/dev/shm`, and `procfs` on `/proc`, then serves client calls and pulls `procd` work items.
 - **Client calls** (label = `FASTIX_SYS_*`, Linux argument order, pointers must point into
   the caller's I/O window): `openat`, `close`, `read`, `write`, `pread64`, `pwrite64`, `lseek`,

@@ -1,5 +1,5 @@
 /*
- * libc_groups.c - supplementary groups and set-ID bits seen from a normal C program:
+ * libc_groups.c - read-only boot mounts, supplementary groups and set-ID bits:
  * setgroups/getgroups limits, group access/chown/chmod through a supplementary group, and
  * S_ISUID/S_ISGID dropped by every call that lets a non-root process change a file's data.
  */
@@ -9,7 +9,9 @@
 #include <grp.h>
 #include <limits.h>
 #include <stdio.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -219,8 +221,60 @@ static void test_setid_bits(void)
           make_file(SETID, 0, 0, 06777) == 0 && user_write() == 0 && mode_of(SETID) == 06777);
 }
 
+static void test_boot_dirs(void)
+{
+    struct statvfs st;
+    check("root", geteuid() == 0);
+    check("bin read-only", statvfs("/bin", &st) == 0 && (st.f_flag & ST_RDONLY));
+    check("sbin read-only", statvfs("/sbin", &st) == 0 && (st.f_flag & ST_RDONLY));
+    check("tmp writable", statvfs("/tmp", &st) == 0 && !(st.f_flag & ST_RDONLY));
+    check("access", access("/bin/hello_link", W_OK) == -1 && errno == EROFS);
+    check("create", open("/bin/new", O_CREAT | O_WRONLY, 0600) == -1 && errno == EROFS);
+    int dir = open("/sbin", O_DIRECTORY | O_RDONLY);
+    check("relative create", dir >= 0 && openat(dir, "new", O_CREAT | O_RDWR, 0600) == -1 &&
+                                 errno == EROFS && close(dir) == 0);
+    check("mkdir", mkdir("/sbin/newdir", 0700) == -1 && errno == EROFS);
+    check("symlink", symlink("/tmp", "/bin/tmp") == -1 && errno == EROFS);
+    check("link", link("/bin/hello_static", "/bin/newlink") == -1 && errno == EROFS);
+    check("link out", link("/bin/hello_static", "/tmp/newlink") == -1 && errno == EXDEV);
+    check("rename", rename("/bin/hello_link", "/bin/newname") == -1 && errno == EROFS);
+    check("unlink", unlink("/bin/hello_link") == -1 && errno == EROFS);
+    check("rename mount", rename("/bin", "/oldbin") == -1 && errno == EBUSY);
+    check("rmdir mount", rmdir("/sbin") == -1 && errno == EBUSY);
+}
+
+static void test_boot_file(void)
+{
+    const char *path = "/bin/hello_link";
+    check("open through link", open(path, O_RDWR) == -1 && errno == EROFS);
+    check("read plus truncate", open(path, O_RDONLY | O_TRUNC) == -1 && errno == EROFS);
+    check("truncate", truncate(path, 0) == -1 && errno == EROFS);
+    check("chmod", chmod(path, 0777) == -1 && errno == EROFS);
+    check("chown", chown(path, USER, GROUP) == -1 && errno == EROFS);
+    check("timestamps", utimensat(AT_FDCWD, path, NULL, 0) == -1 && errno == EROFS);
+    int fd = open(path, O_RDONLY);
+    check("fchmod", fd >= 0 && fchmod(fd, 0777) == -1 && errno == EROFS);
+    check("write", write(fd, "x", 1) == -1 && errno == EBADF);
+    check("shared write", mmap(NULL, 1, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED &&
+                              errno == EACCES);
+    char *shared = mmap(NULL, 1, PROT_READ, MAP_SHARED, fd, 0);
+    check("no shared upgrade", shared != MAP_FAILED &&
+                                   mprotect(shared, 1, PROT_READ | PROT_WRITE) == -1 &&
+                                   errno == EACCES && munmap(shared, 1) == 0);
+    char *copy = mmap(NULL, 1, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    char byte = 0;
+    if (copy != MAP_FAILED) {
+        *copy = 'x';
+    }
+    check("private write leaves ELF intact", copy != MAP_FAILED && *copy == 'x' &&
+                                                 munmap(copy, 1) == 0 && read(fd, &byte, 1) == 1 &&
+                                                 byte == 0x7f && close(fd) == 0);
+}
+
 int main(void)
 {
+    test_boot_dirs();
+    test_boot_file();
     check("mkdir", mkdir(DIR_PATH, 0755) == 0);
     test_limits();
     test_group_rights();

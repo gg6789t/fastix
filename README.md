@@ -77,9 +77,27 @@ python3 tests/run_shell_tests.py                 # build and test the interactiv
 into `.deps/` and builds musl; `build/bin/fastix-cc` then compiles C programs for Fastix. GNU
 `cpio` is required; macOS's built-in `cpio` will not work.
 
-The shell image reserves `/usr/local/{bin,sbin,lib,include}` for locally installed
-software. Login shells search the base system first, then `/usr/local/bin` and
-`/usr/local/sbin`. The boot script uses only the base commands.
+### Program directories
+
+| Directory | Contents |
+| --- | --- |
+| `/bin` | Fastix commands such as `sh`, `ls` and `awk` |
+| `/sbin` | Fastix administration tools such as `init`, `mount` and `poweroff` |
+| `/usr/bin` | Manually installed commands |
+| `/usr/sbin` | Manually installed administration tools |
+
+Fastix makes `/bin` and `/sbin` read-only at boot, even for root. To change
+a built-in command, rebuild the image. Root can install programs in
+`/usr/bin` and `/usr/sbin`.
+
+Boot and login shells search these directories in the order shown. Programs
+that install under `/usr/local` can still use `bin`, `sbin`, `lib` and `include`.
+Each is a symbolic link to its counterpart under `/usr`. The old
+`/usr/bin/awk` path also links to `/bin/awk`.
+
+The default root filesystem lives in RAM. To keep a program across boots,
+include it in the image with `tools/build_shell.sh --file usr/bin/myapp=/path/to/myapp`
+using an executable built for Fastix.
 
 ### Run the native text console
 

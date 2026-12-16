@@ -376,8 +376,12 @@ static int run_procfs_once(void)
     ok &= n > 4 && str_contains(buf, (size_t)n, ".");
     n = read_all("/proc/mounts", buf, sizeof(buf));
     ok &= n > 0 && str_contains(buf, (size_t)n, "tmpfs / tmpfs") &&
+          str_contains(buf, (size_t)n, "tmpfs /bin tmpfs ro ") &&
+          str_contains(buf, (size_t)n, "tmpfs /sbin tmpfs ro ") &&
           str_contains(buf, (size_t)n, "devfs /dev devfs") &&
           str_contains(buf, (size_t)n, "procfs /proc procfs");
+    ok &= v_mount_tmpfs("/bin") == -FASTIX_EROFS && v_umount("/bin") == -FASTIX_EBUSY;
+    ok &= v_mount_tmpfs("/sbin") == -FASTIX_EROFS && v_umount("/sbin") == -FASTIX_EBUSY;
     n = read_all("/proc/meminfo", buf, sizeof(buf));
     ok &= n > 0 && str_contains(buf, (size_t)n, "MemTotal:") &&
           str_contains(buf, (size_t)n, "MemFree:");

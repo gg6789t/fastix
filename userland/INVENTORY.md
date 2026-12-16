@@ -9,7 +9,11 @@ Every base userland component is built statically with `fastix-cc` from pinned, 
 | **Fastix `init`** | in-tree (`userland/init/init.c`) | MIT / Fastix | `/sbin/init` | — |
 | **`dash`** | `0.5.12` (SHA-256 `6a474ac4...`) | BSD-3-Clause | `/bin/sh` | none |
 | **`toybox`** | `0.8.11` (SHA-256 `83a3a88c...`) | 0BSD | `/bin/toybox` + symlinks | `0001-stty-drop-unused-linux-tty-h.patch` |
-| **`onetrue-awk`** | `20250116` (SHA-256 `e031b1e1...`) | BWK / MIT-style | `/usr/bin/awk`, `/bin/awk` | none |
+| **`onetrue-awk`** | `20250116` (SHA-256 `e031b1e1...`) | BWK / MIT-style | `/bin/awk` with a compatibility link at `/usr/bin/awk` | none |
+
+Toybox commands live in `/bin` except for `chroot`, `halt`, `mount`, `poweroff`,
+`reboot` and `umount`, which live in `/sbin`. See the [program directories](../README.md#program-directories)
+for manual installs.
 
 ## Command Inventory
 

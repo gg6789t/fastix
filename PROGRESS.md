@@ -33,6 +33,8 @@
 - [x] 4F `ext2`: read/write `ext2` on `virtio_blk` (`servers/vfsd/ext2_*.c`, `docs/adr/0006-ext2.md`): 1/2/4 KB blocks, direct to triple-indirect blocks, sparse files, fast/slow symlinks, hard links, directory `rename`, bitmaps, clean-unmount flag; file data in each file's page-cache pages with direct DMA, metadata through the `/dev/vda` cache with per-sector dirty tracking; `page_mkwrite` and `sync_fs` vnode ops; unlinked-but-open files freed on last close. Host tools: `tools/ext2img.py` (deterministic images + consistency checker). Verified across two QEMU boots per block size, checked on the host after each boot.
 
 ## Done Log
+- 2026-12-16 — Made `/bin` and `/sbin` read-only even for root. `tools/check.sh` passed 18 host and 100 QEMU tests, then 20/20 repeat suites passed. Shell tests confirmed writable installs under `/usr` and blocked writes through `/usr/bin/awk`. Tests caught planted open, mount reporting and hard link bugs.
+- 2026-12-16 — Fastix commands use `/bin` and `/sbin`. Manual installs use `/usr/bin` and `/usr/sbin` with four `/usr/local` aliases. `tools/check.sh` passed 18 host and 100 QEMU tests. Shell lookup passed 20/20 boots and caught reversed PATH. Interactive, differential, upstream (223 awk cases and 496 Toybox checks) and six-console tests passed.
 - 2026-12-16 — PID 1 keeps the original mounts. `python3 tests/run_console_tests.py` verified all six terminal names and `python3 tests/run_shell_tests.py --only interactive` verified serial lookup and writable `/dev/shm`. Both caught planted faults. `tools/check.sh` passed 18 host and 100 QEMU tests. All 20 repeats of `python3 tests/run_qemu_tests.py --quiet` passed.
 - 2026-12-12 — Native QEMU console. Added VirtIO GPU and keyboard drivers, six switchable TTYs and serial access on TTY1. The initial display test passed all six screens, restart, Ctrl-C and scrolling at 15.21 MiB. The expanded test exposed a terminal name lookup failure, fixed on 2026-12-16. Launch with `tools/build_shell.sh` then `tools/run_console.py` and switch with Ctrl+Alt+F1 through F6.
 - 2026-12-12: Added `/usr/local/{bin,sbin,include,lib}` and login PATH entries. The build now relinks static commands after Fastix library changes. `python3 tests/run_shell_tests.py --only interactive` passed on the new image and rejected the old layout and stale commands.
@@ -101,16 +103,16 @@
 | Item | Measured | Budget |
 | :--- | :--- | :--- |
 | seL4 kernel `.text` + `.rodata` | 225,652 B | <= 250 KB |
-| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 115,588 B | <= 192 KB |
-| `devd` `.text` + `.rodata` | 19,716 B | <= 32 KB |
-| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 88,048 B | <= 160 KB |
+| `procd` own `.text` + `.rodata` (excl. embedded servers & initramfs) | 115,500 B | <= 192 KB |
+| `devd` `.text` + `.rodata` | 19,700 B | <= 32 KB |
+| `vfsd` `.text` + `.rodata` (`pcache` + `tmpfs` + `flock` + `cpiofs` + `devfs` + `procfs` + `ext2`) | 88,688 B | <= 160 KB |
 | `ttyd` `.text` + `.rodata` (termios + PTYs + job control) | 19,410 B | <= 32 KB |
-| `netd` local sockets and readiness | 22,516 B | <= 96 KB |
-| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,762 B, `virtio_blk` 4,104 B, `virtio_net` 6,614 B, `virtio_gpu` 7,080 B, `virtio_keyboard` 3,644 B, `fault_test` 212 B | <= 32 KB each |
+| `netd` local sockets and readiness | 22,511 B | <= 96 KB |
+| Isolated drivers (`.text` + `.rodata`) | `uart_pl011` 2,480 B, `rtc_pl031` 244 B, `virtio_rng` 3,757 B, `virtio_blk` 4,104 B, `virtio_net` 6,609 B, `virtio_gpu` 7,080 B, `virtio_keyboard` 3,644 B, `fault_test` 212 B | <= 32 KB each |
 | Minimal stripped static C `hello_min` (`-Os --gc-sections`) | 14,040 B (13.7 KB) | <= 24 KB (stretch <= 16 KB) |
 | Base userland stripped static ELFs | `toybox` 427.6 KiB (<= 600 KiB), `dash` 163.2 KiB (vs 128 KiB), `awk` 183.7 KiB (vs 160 KiB), `init` 26.4 KiB (vs 15 KiB) | see ADR 0014 |
 | Shell boot image (`build/shell-img/fastix-image.elf`) | 1.44 MiB | <= 4 MB (stretch <= 2.5 MB) |
-| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.193 s (serial) | <= 1.500 s (TCG) |
+| Cold boot to interactive `/bin/sh` prompt (QEMU TCG) | 0.258 s (serial) | <= 1.500 s (TCG) |
 | Idle boot-to-shell RAM consumption (`/proc/meminfo`) | 12.78 MiB serial, 15.21 MiB with six VTs | <= 16.0 MiB |
-| All QEMU `check.sh` tests (76 main + 24 ext2 in 5 boots) | 31.99 s | sum of 5 QEMU boot runs |
+| All QEMU `check.sh` tests (76 main + 24 ext2 in 5 boots) | 31.83 s | sum of 5 QEMU boot runs |
 | `python3 tests/run_shell_tests.py` with separate `--only` runs | Interactive and all three comparisons passed, 223/223 awk cases and 34/34 toybox suites (496 checks). All 208 filesystem cases passed across two boots (see above). | 0 failed cases |

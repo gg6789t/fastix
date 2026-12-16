@@ -65,7 +65,7 @@ if [ ! -x "$out/dash-host/src/dash" ]; then
         make -j"$jobs" >"$out/dash-host.make.log" 2>&1)
 fi
 
-# 3. onetrue-awk 20250116 (/usr/bin/awk) - Fastix + host reference
+# 3. onetrue-awk 20250116 (/bin/awk) - Fastix + host reference
 if needs_relink "$out/awk/awk.stripped"; then
     rm -rf "$out/awk"
     cp -R "$deps/awk-20250116" "$out/awk"

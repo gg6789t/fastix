@@ -439,6 +439,37 @@ static int mount_boot_trees(struct vnode *root, const struct cred *root_cred)
     return err;
 }
 
+static int mount_programs(struct vnode *root, const struct cred *cr, const char *name, size_t len,
+                          struct vnode **out)
+{
+    int err = tmpfs_new(ROOT_FS_BYTES, 0755u, cr, out);
+    return err != 0 ? err : mount_boot_fs(root, name, len, 0755u, *out, "tmpfs");
+}
+
+static int load_boot_files(struct vnode *root, const struct cred *cr)
+{
+    struct vnode *bin = NULL;
+    struct vnode *sbin = NULL;
+    int err = mount_programs(root, cr, "bin", 3, &bin);
+    if (err == 0) {
+        err = mount_programs(root, cr, "sbin", 4, &sbin);
+    }
+    if (err != 0) {
+        return err;
+    }
+    if (procd_call(FASTIX_SRV_INITRAMFS_INFO, 0, NULL) == 0) {
+        uint64_t addr = seL4_GetMR(1);
+        uint64_t size = seL4_GetMR(2);
+        if (addr != 0 && size != 0) {
+            err = cpio_unpack(root, (const void *)(uintptr_t)addr, (size_t)size);
+        }
+    }
+    /* No clients can have a writable descriptor or mapping before this point. */
+    bin->mnt->read_only = true;
+    sbin->mnt->read_only = true;
+    return err;
+}
+
 static int setup(void)
 {
     int64_t heap = fastix_sys6(FASTIX_SYS_mmap, 0, HEAP_BYTES, FASTIX_PROT_READ | FASTIX_PROT_WRITE,
@@ -462,13 +493,7 @@ static int setup(void)
         err = vfs_mount_root(root, &m);
     }
     if (err == 0) {
-        if (procd_call(FASTIX_SRV_INITRAMFS_INFO, 0, NULL) == 0) {
-            uint64_t ir_addr = seL4_GetMR(1);
-            uint64_t ir_size = seL4_GetMR(2);
-            if (ir_addr != 0 && ir_size != 0) {
-                err = cpio_unpack(root, (const void *)(uintptr_t)ir_addr, (size_t)ir_size);
-            }
-        }
+        err = load_boot_files(root, &root_cred);
     }
     if (err == 0) {
         err = mount_boot_trees(root, &root_cred);

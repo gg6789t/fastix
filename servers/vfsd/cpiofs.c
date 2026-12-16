@@ -110,6 +110,7 @@ static int ensure_parent(struct vnode *root, const char *path, size_t len, struc
         if (err != 0) {
             return err;
         }
+        child = vnode_cross_down(child);
         if (!vnode_is_dir(child)) {
             vnode_put(child);
             return -FASTIX_ENOTDIR;
@@ -159,6 +160,7 @@ static int unpack_entry(struct unpack_ctx *ctx, struct vnode *root, const struct
         if (err == -FASTIX_ENOENT) {
             err = dir->ops->create(dir, leaf, leaf_len, FASTIX_S_IFDIR | perm, &cr, NULL, 0, &v);
         } else if (err == 0) {
+            v = vnode_cross_down(v);
             if (!vnode_is_dir(v)) {
                 err = -FASTIX_EEXIST;
             } else {
@@ -173,7 +175,8 @@ static int unpack_entry(struct unpack_ctx *ctx, struct vnode *root, const struct
     } else if (fmt == FASTIX_S_IFREG) {
         struct vnode *existing = e->nlink > 1 ? hlink_find(ctx, e) : NULL;
         if (existing != NULL) {
-            err = dir->ops->link(dir, leaf, leaf_len, existing);
+            err = dir->mnt == existing->mnt ? dir->ops->link(dir, leaf, leaf_len, existing)
+                                            : -FASTIX_EXDEV;
             if (err == 0 && e->size > 0 && existing->size == 0) {
                 err = write_all(existing, e->data, e->size);
             }

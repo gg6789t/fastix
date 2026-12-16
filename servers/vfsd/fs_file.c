@@ -251,6 +251,9 @@ int64_t fs_ftruncate(struct client *c, const uint64_t a[6])
 
 int64_t fs_chmod_vnode(struct vnode *v, const struct cred *cr, uint64_t mode)
 {
+    if (v->mnt->read_only) {
+        return -FASTIX_EROFS;
+    }
     if (cr->uid != 0 && cr->uid != v->uid) {
         return -FASTIX_EPERM;
     }
@@ -393,6 +396,9 @@ int64_t fs_mmap_fault(uint64_t vnode_id, uint64_t page_idx, uint64_t fault_flags
     }
     bool is_write = (fault_flags & 1u) != 0;
     bool is_shared = (fault_flags & 2u) != 0;
+    if (is_write && is_shared && v->mnt->read_only) {
+        return -FASTIX_EROFS;
+    }
     struct pc_page *pg = NULL;
     int err = pcache_get_page(v, page_idx, false, false, &pg);
     if (err == 0 && is_write && is_shared && v->ops->page_mkwrite != NULL) {

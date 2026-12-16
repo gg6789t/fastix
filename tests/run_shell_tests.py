@@ -335,6 +335,49 @@ def check_console_mounts(sess: QemuSession) -> list[str]:
     return failures
 
 
+def check_install_paths(sess: QemuSession) -> list[str]:
+    failures = []
+    for name in (b"bin", b"sbin", b"lib", b"include"):
+        path = b"/usr/" + name
+        alias = b"/usr/local/" + name
+        sess.send(b"test -d " + alias + b" && readlink " + alias + b"\n")
+        ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+        if not ok or path not in out.splitlines():
+            failures.append(f"FAIL: expected {alias!r} to link to {path!r}, got {out!r}")
+
+    for path in (b"/bin/new", b"/sbin/new", b"/sbin/init", b"/usr/bin/awk"):
+        sess.send(b"echo x >>" + path + b"\n")
+        ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+        if not ok or b"Read-only file system" not in out:
+            failures.append(f"FAIL: expected read-only error for {path!r}, got {out!r}")
+
+    # Exercise both install spellings and confirm lookup in a fresh child shell.
+    sess.send(
+        b"ln -s /bin/sh /usr/local/bin/localcmd && ln -s /bin/sh /usr/local/sbin/localadmin && "
+        b"/bin/sh -c 'localcmd -c \"echo user\" && localadmin -c \"echo admin\" && echo \"$PATH\"'\n"
+    )
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    expected = b"user\nadmin\n/bin:/sbin:/usr/bin:/usr/sbin\n"
+    if not ok or expected not in out.replace(b"\r\n", b"\n"):
+        failures.append(f"FAIL: compatibility lookup or exported PATH {out!r}")
+
+    sess.send(
+        b"ln -s /bin/sh /usr/bin/manual && ln -s /bin/sh /usr/sbin/admin && "
+        b"ln -s /bin/false /usr/bin/ls && ln -s /bin/false /usr/sbin/mount && "
+        b"/bin/sh -c 'for c in manual admin ls mount awk; do command -v $c; done'\n"
+    )
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    expected = b"/usr/bin/manual\n/usr/sbin/admin\n/bin/ls\n/sbin/mount\n/bin/awk\n"
+    if not ok or expected not in out.replace(b"\r\n", b"\n"):
+        failures.append(f"FAIL: manual install or base command priority {out!r}")
+
+    sess.send(b"test ! -L /bin/awk && readlink /usr/bin/awk && /usr/bin/awk 'BEGIN {print 7}'\n")
+    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
+    if not ok or b"\n/bin/awk\n7\n" not in out.replace(b"\r\n", b"\n"):
+        failures.append(f"FAIL: base awk or compatibility link {out!r}")
+    return failures
+
+
 def test_interactive_boot_and_jobctl() -> tuple[bool, list[str]]:
     notes = []
     image = build_image_with_extras([])
@@ -369,18 +412,11 @@ def test_interactive_boot_and_jobctl() -> tuple[bool, list[str]]:
         return False, notes + failures
     notes.append("boot mounts, console names and writable /dev/shm: PASS")
 
-    # Install two temporary commands in the guest and resolve them from a child shell.
-    sess.send(
-        b"test -d /usr/local/lib && test -d /usr/local/include && "
-        b"ln -s /bin/sh /usr/local/bin/localcmd && ln -s /bin/sh /usr/local/sbin/localadmin && "
-        b"/bin/sh -c 'localcmd -c \"echo user\" && localadmin -c \"echo admin\" && echo \"$PATH\"'\n"
-    )
-    ok, out = sess.read_until(b"fastix# ", timeout=5.0)
-    expected = b"user\nadmin\n/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin\n"
-    if not ok or expected not in out.replace(b"\r\n", b"\n"):
+    failures = check_install_paths(sess)
+    if failures:
         sess.close(1.0)
-        return False, notes + [f"FAIL: /usr/local layout or login PATH output={out!r}"]
-    notes.append("/usr/local directories, command lookup and exported login PATH: PASS")
+        return False, notes + failures
+    notes.append("read-only system commands, manual installs, local links and PATH priority: PASS")
 
     # Canonical line editing (VERASE \x7f + VWERASE \x17)
     sess.send(b"ecxx\x7f\x7fho bogus\x17EDIT_OK\n")
@@ -537,7 +573,7 @@ echo "@@BEGIN_TOYBOX@@"
 echo "@@END_TOYBOX@@"
 
 echo "@@BEGIN_AWK@@"
-/bin/sh /tests/diff_awk.sh /usr/bin/awk /tmp/awk_diff
+/bin/sh /usr/lib/fastix-tests/diff_awk.sh /bin/awk /tmp/awk_diff
 echo "@@END_AWK@@"
 
 poweroff -f
@@ -552,8 +588,11 @@ poweroff -f
             f"tests/diff_dash.sh={os.path.join(ROOT, 'tests', 'phase6', 'diff_dash.sh')}:0755",
             "--file",
             f"tests/diff_toybox.sh={os.path.join(ROOT, 'tests', 'phase6', 'diff_toybox.sh')}:0755",
+            # Legacy archive destinations must land in real directories before boot.
+            "--dir",
+            "usr/local/lib/fastix-tests:0755",
             "--file",
-            f"tests/diff_awk.sh={os.path.join(ROOT, 'tests', 'phase6', 'diff_awk.sh')}:0755",
+            f"usr/local/lib/fastix-tests/diff_awk.sh={os.path.join(ROOT, 'tests', 'phase6', 'diff_awk.sh')}:0755",
         ]
         image = build_image_with_extras(extra)
         sess = QemuSession(image)

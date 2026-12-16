@@ -120,6 +120,30 @@ static void build_sample(struct cpio_buf *b)
     finish_archive(b);
 }
 
+static void test_boot_mount(struct vnode *root, const struct cred *cr)
+{
+    struct vnode *dir = NULL;
+    struct vnode *bin = NULL;
+    CHECK(root->ops->create(root, "bin", 3, FASTIX_S_IFDIR | 0755u, cr, NULL, 0, &dir) == 0);
+    CHECK(tmpfs_new(FASTIX_PAGE_SIZE, 0755u, cr, &bin) == 0);
+    CHECK(vfs_mount(dir, bin) == 0);
+    struct cpio_buf b = { .len = 0 };
+    add_entry(&b, "bin", FASTIX_S_IFDIR | 0555u, 0, 0, 1, 2, NULL, 0);
+    add_entry(&b, "bin/tool", FASTIX_S_IFREG | 0755u, 0, 0, 2, 2, "x", 1);
+    add_entry(&b, "alias", FASTIX_S_IFREG | 0755u, 0, 0, 2, 2, NULL, 0);
+    finish_archive(&b);
+    CHECK(cpio_unpack(root, b.data, b.len) == -FASTIX_EXDEV);
+    CHECK((bin->mode & 0777u) == 0555u && (dir->mode & 0777u) == 0755u);
+    struct vnode *tool = NULL;
+    CHECK(bin->ops->lookup(bin, "tool", 4, &tool) == 0 && tool->mnt == bin->mnt);
+    vnode_put(tool);
+    vnode_get(bin);
+    CHECK(vfs_umount(bin) == 0);
+    vnode_put(dir);
+    CHECK(root->ops->unlink(root, "bin", 3) == 0);
+    CHECK(tmpfs_stats().nodes == 1 && tmpfs_stats().pages == 0);
+}
+
 static void test_parse_and_unpack(void)
 {
     struct cpio_buf arch;
@@ -139,6 +163,7 @@ static void test_parse_and_unpack(void)
     struct mount *m = NULL;
     CHECK(tmpfs_new(1ULL << 20, 0755u, &root_cr, &root) == 0);
     CHECK(vfs_mount_root(root, &m) == 0);
+    test_boot_mount(root, &root_cr);
 
     struct vnode *sub = NULL;
     CHECK(root->ops->create(root, "unp", 3, FASTIX_S_IFDIR | 0755u, &root_cr, NULL, 0, &sub) == 0);
